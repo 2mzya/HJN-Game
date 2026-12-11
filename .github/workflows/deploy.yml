@@ -1,0 +1,33 @@
+name: Deploy
+on: {push: {branches: [main]}, workflow_dispatch: {}}
+permissions: {contents: read, pages: write, id-token: write}
+concurrency: {group: pages, cancel-in-progress: true}
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: {name: github-pages, url: "${{ steps.d.outputs.page_url }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inject Firebase config
+        env: {CFG: "${{ secrets.FIREBASE_CONFIG }}"}
+        run: |
+          python3 - <<'PY'
+          import os, re, json, sys
+          # يقبل كود const firebaseConfig = {...}; كما هو من Firebase، أو JSON
+          c = dict(re.findall(r"""["']?(\w+)["']?\s*:\s*["']([^"']*)["']""", os.environ.get('CFG', '')))
+          keys = 'apiKey authDomain databaseURL projectId storageBucket messagingSenderId appId'.split()
+          missing = [k for k in keys if not c.get(k)]
+          if missing: sys.exit('FIREBASE_CONFIG secret is empty or missing: ' + ', '.join(missing))
+          s = open('firebase_config.js', encoding='utf-8').read()
+          for k in keys:
+              p = '__' + re.sub('([a-z])([A-Z])', r'\1_\2', k).upper() + '__'
+              s = s.replace('"%s"' % p, json.dumps(c[k]))
+          open('firebase_config.js', 'w', encoding='utf-8').write(s)
+          PY
+          mkdir _site && cp *.html *.js *.css _site/
+          sed -i -E "s/(app\.js|style\.css|firebase_config\.js)\"/\1?v=${GITHUB_SHA::7}\"/g" _site/*.html
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with: {path: _site}
+      - id: d
+        uses: actions/deploy-pages@v4
