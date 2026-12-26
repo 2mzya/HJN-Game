@@ -82,3 +82,8 @@ footer a{color:var(--gold2);font-weight:800;letter-spacing:.08em;text-decoration
 .hidden{display:none!important}
 @media (max-width:560px){.top{align-items:flex-start}.choices{grid-template-columns:1fr}.card{min-height:0}.hero{padding-top:14px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+
+.online-panel{max-width:1180px;margin:0 auto 24px}
+.online-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:22px}
+.online-cols h3{margin:14px 0 8px}
+.chip{display:inline-flex;gap:6px;align-items:center}

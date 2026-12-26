@@ -1,0 +1,7 @@
+{
+  "rules": {
+    "rooms": { ".read": "auth != null", ".write": "auth != null" },
+    "publicRooms": { ".read": "auth != null", ".write": "auth != null" },
+    "tournaments": { ".read": "auth != null", ".write": "auth != null" }
+  }
+}
