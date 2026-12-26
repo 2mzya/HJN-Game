@@ -1,6 +1,6 @@
 export const cleanCode = v => String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
 export const rid = (n = 5) => Array.from({ length: n }, () => "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 31)]).join("");
-export function withTimeout(promise, ms = 10000, label = "انتهت مهلة الاتصال") {
+export function withTimeout(promise, ms = 10000, label = "حاول مرة أخرى") {
   return Promise.race([Promise.resolve(promise), new Promise((_, rej) => setTimeout(() => rej(new Error(label)), ms))]);
 }
 export function bracketPairs(ids) {
@@ -9,6 +9,22 @@ export function bracketPairs(ids) {
   return pairs;
 }
 export function nextSlot(slot) { return Math.floor(slot / 2); }
+export function normalizePlaylist(input, validIds, fallbackId, roundsPerGame = 10) {
+  const valid = new Set(validIds || []);
+  const raw = Array.isArray(input) ? input : input && typeof input === "object" ? Object.values(input) : [input];
+  const out = [], seen = new Set();
+  const per = Math.min(20, Math.max(1, Number(roundsPerGame) || 10));
+  for (const item of raw) {
+    const id = typeof item === "string" ? item : item?.gameId || item?.id;
+    if (id && valid.has(id) && !seen.has(id)) {
+      seen.add(id);
+      out.push({ gameId: id, rounds: Math.min(20, Math.max(1, Number(item?.rounds) || per)) });
+    }
+  }
+  if (!out.length && fallbackId && valid.has(fallbackId)) out.push({ gameId: fallbackId, rounds: per });
+  return out;
+}
+export function playlistTotal(playlist) { return (playlist || []).reduce((n, x) => n + (Number(x.rounds) || 0), 0); }
 const parts = p => String(p).split("/").filter(Boolean);
 const clone = v => v == null ? null : JSON.parse(JSON.stringify(v));
 function plain(v) {
@@ -72,10 +88,10 @@ function createLocalDb() {
 }
 async function createFirebaseDb(cfg) {
   const base = "https://www.gstatic.com/firebasejs/10.12.2/firebase-";
-  const [A, D, U] = await withTimeout(Promise.all(["app", "database", "auth"].map(m => import(base + m + ".js"))), 8000, "تعذر تحميل Firebase");
+  const [A, D, U] = await withTimeout(Promise.all(["app", "database", "auth"].map(m => import(base + m + ".js"))), 8000, "حاول مرة أخرى");
   const fb = A.initializeApp(cfg), auth = U.getAuth(fb);
   await withTimeout(auth.authStateReady(), 8000);
-  if (!auth.currentUser) await withTimeout(U.signInAnonymously(auth), 8000, "تعذر تسجيل الدخول المجهول");
+  if (!auth.currentUser) await withTimeout(U.signInAnonymously(auth), 8000, "حاول مرة أخرى");
   const db = D.getDatabase(fb), r = p => D.ref(db, p);
   let offset = 0;
   D.onValue(r(".info/serverTimeOffset"), s => { offset = s.val() || 0; }, () => {});

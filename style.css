@@ -87,3 +87,10 @@ footer a{color:var(--gold2);font-weight:800;letter-spacing:.08em;text-decoration
 .online-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:22px}
 .online-cols h3{margin:14px 0 8px}
 .chip{display:inline-flex;gap:6px;align-items:center}
+.game-picker{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.game-choice{display:flex;align-items:center;gap:8px;background:#191309;border:1px solid var(--line);border-radius:14px;padding:10px 12px;cursor:pointer;font-weight:700;line-height:1.5}
+.game-choice input{width:20px;height:20px;accent-color:var(--gold);flex:0 0 auto}
+.game-choice:has(input:checked){border-color:var(--gold);background:rgba(224,170,78,.16);color:var(--gold2)}
+.picker-actions{margin-top:10px}
+.picker-actions button{padding:7px 14px}
+@media (max-width:560px){.game-picker{grid-template-columns:1fr 1fr}.game-choice{padding:9px}}

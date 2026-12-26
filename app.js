@@ -1,5 +1,5 @@
 import { DATA } from "./data.js";
-import { getDb, withTimeout, cleanCode, rid, bracketPairs, nextSlot } from "./online.js";
+import { getDb, withTimeout, cleanCode, rid, bracketPairs, nextSlot, normalizePlaylist, playlistTotal } from "./online.js";
 
 const app = document.getElementById("app");
 const toastEl = document.getElementById("toast");
@@ -296,16 +296,13 @@ function renderHome(filter = "") {
   const list = GAMES.filter(g => !q || norm(g.title + " " + g.desc).includes(q));
   app.innerHTML =
     '<section class="hero"><div class="eyebrow">HJN · هجن</div>' +
-    '<h1>العب بسرعة.<br><span class="gold">دون تعليق.</span></h1>' +
-    '<p>19 لعبة عربية للفردي والجماعي على جهاز واحد وتحدي الرابط. كل لعبة ببيانات لا تقل عن 100 عنصر، والأسئلة لا تتكرر داخل الجلسة.</p>' +
-    '<div class="stats"><div class="stat"><b>' + GAMES.length + '</b><span>لعبة</span></div>' +
-    '<div class="stat"><b>' + totalData().toLocaleString("ar-EG") + '</b><span>عنصر بيانات</span></div>' +
-    '<div class="stat"><b>100+</b><span>لكل لعبة على الأقل</span></div></div></section>' +
-    '' + onlinePanelHtml() + '<div class="toolbar"><input class="search" id="search" type="search" placeholder="ابحث عن لعبة…" value="' + esc(filter) + '" aria-label="بحث عن لعبة">' +
+    '<h1>العب مع أصدقائك.<br><span class="gold">بكل سهولة.</span></h1>' +
+    '<p>اختر لعبة واحدة أو عدة ألعاب، وادعُ أصدقاءك إلى غرفة أو بطولة.</p></section>' +
+    onlinePanelHtml() +
+    '<div class="toolbar"><input class="search" id="search" type="search" placeholder="ابحث عن لعبة…" value="' + esc(filter) + '" aria-label="بحث عن لعبة">' +
     '<button id="randomGame" type="button">🎲 لعبة عشوائية</button></div>' +
     '<section class="grid">' + list.map(g =>
       '<button class="card" type="button" data-game="' + g.id + '"><span class="icon">' + g.icon + '</span><h3>' + esc(g.title) + '</h3><p>' + esc(g.desc) + '</p>' +
-      '<span class="badge">' + g.count.toLocaleString("ar-EG") + ' عنصر بيانات</span>' +
       (best[g.id] ? '<span class="badge">أفضل نتيجة: ' + best[g.id] + '</span>' : '') + '</button>').join("") + '</section>' +
     (list.length ? '' : '<p class="muted">لا توجد لعبة مطابقة لبحثك.</p>');
   const search = $("#search");
@@ -327,7 +324,7 @@ function renderSetup(gameId, presetSeed = "") {
   app.innerHTML =
     '<section class="panel"><button class="ghost" id="back" type="button">→ كل الألعاب</button>' +
     '<h2>' + g.icon + ' ' + esc(g.title) + '</h2><p class="muted">' + esc(g.desc) + '</p>' +
-    '<span class="badge">' + g.count.toLocaleString("ar-EG") + ' عنصر بيانات · لا تكرار داخل الجلسة</span>' +
+    '' +
     '<div class="field"><label for="rounds">عدد الجولات</label><select id="rounds"><option>5</option><option selected>10</option><option>15</option><option>20</option></select></div>' +
     '<div class="field"><label for="pcount">عدد اللاعبين على هذا الجهاز</label><select id="pcount"><option value="1">لاعب واحد</option><option value="2">لاعبان</option><option value="3">3 لاعبين</option><option value="4">4 لاعبين</option></select></div>' +
     '<div class="field"><label>أسماء اللاعبين</label><div class="players" id="players">' +
@@ -357,34 +354,57 @@ function renderSetup(gameId, presetSeed = "") {
   window.scrollTo({ top: 0 });
 }
 
+function playlistFor(gameId, opts = {}) {
+  const per = opts.roundsPerGame || opts.rounds || 10;
+  const list = normalizePlaylist(opts.playlist || opts.gameIds || gameId, GAMES.map(g => g.id), gameId, per);
+  return list.length ? list : [{ gameId: GAMES[0].id, rounds: Math.min(20, Math.max(1, Number(per) || 10)) }];
+}
+function setupSegment() {
+  const seg = state.playlist[state.segment];
+  state.game = gameById[seg.gameId];
+  state.rounds = seg.rounds;
+  state.round = 0;
+  state.rng = makeRng(hashSeed(seg.gameId + ":" + state.seed + ":" + state.segment));
+  const deckSize = Math.max(seg.rounds * 3, 60);
+  state.deck = shuffled(state.rng, Array.from({ length: deckSize }, (_, i) => i));
+  state.usedWords = new Set();
+}
 function startGame(gameId, opts) {
-  const g = gameById[gameId];
-  const rng = makeRng(hashSeed(gameId + ":" + opts.seed));
-  const deckSize = Math.max(opts.rounds * 3, 60);
-  const deck = shuffled(rng, Array.from({ length: deckSize }, (_, i) => i));
+  const playlist = playlistFor(gameId, opts);
   state = {
-    game: g, rng, deck, round: 0, rounds: opts.rounds, speed: opts.speed, seed: opts.seed,
+    game: null, rng: null, deck: [], round: 0, rounds: playlist[0].rounds, speed: opts.speed || 1, seed: opts.seed,
+    playlist, segment: 0, globalRound: 0, totalRounds: playlistTotal(playlist),
     players: opts.players.map(name => ({ name, score: opts.scores?.[name] || 0, correct: 0, streak: 0 })),
     current: null, deadline: 0, duration: 0, answered: true, usedWords: new Set(), bid: 0,
     online: opts.online || null, meIndex: opts.meIndex || 0, blocked: new Set(opts.blocked || []), sessionSeen: new Set()
   };
+  setupSegment();
   nextRound();
 }
 
-function currentPlayer() { return state.online ? state.players[state.meIndex] : state.players[state.round % state.players.length]; }
+function currentPlayer() { return state.online ? state.players[state.meIndex] : state.players[state.globalRound % state.players.length]; }
 
 function hudHtml() {
   const p = currentPlayer();
-  return '<div class="hud"><span class="pill">الجولة <b>' + (state.round + 1) + ' / ' + state.rounds + '</b></span>' +
+  return '<div class="hud">' + (state.playlist.length > 1 ? '<span class="pill">اللعبة <b>' + (state.segment + 1) + ' / ' + state.playlist.length + '</b></span>' : '') +
+    '<span class="pill">السؤال <b>' + (state.round + 1) + ' / ' + state.rounds + '</b></span>' +
     '<span class="pill">الدور: <b>' + esc(p.name) + '</b></span>' +
     '<span class="pill">النقاط: <b>' + p.score + '</b></span>' +
     '<span class="pill">الوقت: <b id="timerText">–</b></span></div>' +
     '<div class="timerwrap"><div class="timerbar" id="timerBar"></div></div>';
 }
 
+function isLastQuestion() { return state.segment === state.playlist.length - 1 && state.round + 1 >= state.rounds; }
+function advanceQuestion() { state.round++; state.globalRound++; nextRound(); }
 function nextRound() {
   cleanupTimers();
-  if (state.round >= state.rounds) return renderResult();
+  if (state.round >= state.rounds) {
+    if (state.segment + 1 < state.playlist.length) {
+      state.segment++;
+      setupSegment();
+      toast("اللعبة التالية: " + state.game.title);
+    } else return renderResult();
+  }
   let q = null;
   for (let attempt = 0; attempt < 80 && !q; attempt++) {
     const idx = state.deck[(state.round + attempt * 7) % state.deck.length] + attempt * 131;
@@ -691,9 +711,9 @@ function finish(ok, given, btn = null, customPts = null) {
     fb.innerHTML = '<div class="feedback ' + (ok ? "ok" : "bad") + '"><b>' + (ok ? "✅ أحسنت، " + esc(p.name) + "!" : "❌ ليست الإجابة الصحيحة، " + esc(p.name)) + '</b>' +
       '<br>إجابتك: ' + esc(given) + '<br>' + esc(q.explain || ("الإجابة الصحيحة: " + q.answer)) +
       '<br>' + (pts >= 0 ? "+" : "") + pts + ' نقطة · مجموعك الآن ' + p.score + '</div>' +
-      (state.online ? '<p class="sub" id="waitOthers">تم إرسال إجابتك. بانتظار بقية اللاعبين…</p>' : '<button class="primary" id="nextBtn" type="button">' + (state.round + 1 >= state.rounds ? "عرض النتيجة" : "السؤال التالي") + '</button>');
+      (state.online ? '<p class="sub" id="waitOthers">أُرسلت إجابتك. بانتظار بقية اللاعبين…</p>' : '<button class="primary" id="nextBtn" type="button">' + (isLastQuestion() ? "عرض النتيجة" : state.round + 1 >= state.rounds ? "اللعبة التالية" : "السؤال التالي") + '</button>');
     if (state.online) onlineAfterAnswer(ok, pts);
-    else { $("#nextBtn").addEventListener("click", () => { state.round++; nextRound(); }); $("#nextBtn").focus(); }
+    else { $("#nextBtn").addEventListener("click", advanceQuestion); $("#nextBtn").focus(); }
   }
   const t = $("#timerText"); if (t) t.textContent = "–";
 }
@@ -705,10 +725,11 @@ function renderResult() {
   const best = store.get("hjn_best", {});
   const top = sorted[0].score;
   if (!best[state.game.id] || top > best[state.game.id]) { best[state.game.id] = top; store.set("hjn_best", best); }
-  const seed = state.seed, gameId = state.game.id;
+  const seed = state.seed, gameId = state.playlist[0].gameId;
+  const titles = state.playlist.map(x => gameById[x.gameId].icon + " " + gameById[x.gameId].title).join(" ← ");
   app.innerHTML = '<section class="panel"><div class="eyebrow">النتيجة النهائية</div>' +
-    '<h2>' + state.game.icon + ' ' + esc(state.game.title) + '</h2>' +
-    '<p class="muted">' + (state.players.length > 1 ? "الفائز: <b>" + esc(sorted[0].name) + "</b> بـ" + top + " نقطة." : "نتيجتك: <b>" + top + "</b> نقطة، وأجبت صحيحًا عن " + sorted[0].correct + " من " + state.rounds + ".") + '</p>' +
+    '<h2>' + esc(titles) + '</h2>' +
+    '<p class="muted">' + (state.players.length > 1 ? "الفائز: <b>" + esc(sorted[0].name) + "</b> بـ" + top + " نقطة." : "نتيجتك: <b>" + top + "</b> نقطة، وأجبت صحيحًا عن " + sorted[0].correct + " من " + state.totalRounds + ".") + '</p>' +
     '<div class="scoreboard">' + sorted.map((p, i) =>
       '<div class="scorerow' + (i === 0 ? " winner" : "") + '"><span>' + (i + 1) + '. ' + esc(p.name) + '</span><b>' + p.score + ' نقطة · ' + p.correct + ' صحيحة</b></div>').join("") + '</div>' +
     '<div class="row"><button class="primary" id="again" type="button">العب مجددًا</button>' +
@@ -718,7 +739,7 @@ function renderResult() {
   $("#homeBtn").addEventListener("click", () => renderHome());
   $("#shareResult").addEventListener("click", async () => {
     const url = location.origin + location.pathname + "?game=" + gameId + "&seed=" + encodeURIComponent(seed);
-    const text = "تحديتك في " + state.game.title + " على HJN هجن. نتيجتي " + top + " نقطة، العب نفس الأسئلة: " + url;
+    const text = "تحديتك في " + titles + " على HJN هجن. نتيجتي " + top + " نقطة، العب نفس الأسئلة: " + url;
     try { await navigator.clipboard.writeText(text); toast("تم نسخ التحدي"); }
     catch { prompt("انسخ التحدي:", text); }
   });
@@ -726,10 +747,7 @@ function renderResult() {
   window.scrollTo({ top: 0 });
 }
 
-window.addEventListener("error", () => {
-  toast("حدث خطأ غير متوقع، أعدنا الواجهة للبداية");
-  cleanupTimers();
-});
+window.addEventListener("error", () => { cleanupTimers(); });
 function questionFingerprint(gameId, q) {
   const raw = gameId + "|" + (q.prompt || "") + "|" + (q.sub || "") + "|" + (q.answer ?? "") + "|" + (q.word || "") + "|" + (q.letter || "") + "|" + (q.seq || []).join(",") + "|" + (q.racers || []).join(",") + "|" + (q.cats || []).join(",");
   let h = 5381;
@@ -749,12 +767,8 @@ let roomCtx = null;
 let tourCtx = null;
 let publicOff = null;
 function profileName() { return store.get("hjn_profile_name", "") || "لاعب"; }
-function dbStatusText() {
-  if (!db) return "جارٍ الاتصال…";
-  return db.kind === "firebase" ? "🟢 متصل أونلاين عبر Firebase — الغرف والبطولات تعمل بين الأجهزة." : "🟡 وضع محلي سريع: الغرف والبطولات تعمل بين تبويبات هذا الجهاز دون تعليق. للعب بين أجهزة مختلفة أضف إعدادات Firebase الحقيقية في firebase_config.js.";
-}
 async function ensureDb() {
-  if (!db) db = await withTimeout(getDb(), 12000, "تعذر الاتصال، حاول مجددًا");
+  if (!db) db = await withTimeout(getDb(), 12000, "حاول مرة أخرى");
   return db;
 }
 function busy(btn, fn) {
@@ -762,41 +776,85 @@ function busy(btn, fn) {
     if (btn.disabled) return;
     btn.disabled = true;
     const old = btn.textContent;
-    btn.textContent = "جارٍ…";
+    btn.textContent = "لحظة…";
     try { await fn(ev); }
-    catch (e) { toast(e?.message || "حدث خطأ، حاول مجددًا"); }
+    catch { toast("لم يتم الأمر، حاول مرة أخرى"); }
     finally { btn.disabled = false; btn.textContent = old; }
   };
 }
+
+function roomPlaylist(room) {
+  return playlistFor(room?.gameId, { gameIds: room?.gameIds, playlist: room?.playlist, roundsPerGame: room?.roundsPerGame || room?.rounds || 10 });
+}
+function playlistTitles(playlist) { return playlist.map(x => gameById[x.gameId].icon + " " + gameById[x.gameId].title).join(" ← "); }
+function gamePickerHtml(prefix, selectedIds) {
+  const selected = new Set(selectedIds?.length ? selectedIds : [GAMES[0].id]);
+  return '<div class="game-picker" id="' + prefix + 'Games" role="group" aria-label="اختر الألعاب">' +
+    GAMES.map(g => '<label class="game-choice"><input type="checkbox" value="' + g.id + '"' + (selected.has(g.id) ? " checked" : "") + '><span>' + g.icon + " " + esc(g.title) + '</span></label>').join("") + '</div>' +
+    '<div class="row picker-actions"><button type="button" data-pick-all="' + prefix + '">اختيار الكل</button>' +
+    '<button type="button" data-pick-one="' + prefix + '">لعبة واحدة</button>' +
+    '<span class="pill" id="' + prefix + 'Summary"></span></div>';
+}
+function pickedGameIds(prefix) {
+  return [...app.querySelectorAll("#" + prefix + "Games input:checked")].map(x => x.value);
+}
+function bindGamePicker(prefix, roundsId, onChange) {
+  const box = $("#" + prefix + "Games");
+  if (!box) return;
+  const update = changed => {
+    let ids = pickedGameIds(prefix);
+    if (!ids.length && changed) { changed.checked = true; ids = [changed.value]; toast("اختر لعبة واحدة على الأقل"); }
+    const per = Number($("#" + roundsId)?.value || 10);
+    const el = $("#" + prefix + "Summary");
+    if (el) el.textContent = ids.length + (ids.length === 1 ? " لعبة" : " ألعاب") + " × " + per + " أسئلة = " + ids.length * per + " سؤالًا";
+    onChange?.(ids, per);
+  };
+  box.querySelectorAll("input").forEach(x => x.addEventListener("change", () => update(x)));
+  $("#" + roundsId)?.addEventListener("change", () => update());
+  app.querySelector('[data-pick-all="' + prefix + '"]')?.addEventListener("click", () => {
+    box.querySelectorAll("input").forEach(x => x.checked = true); update();
+  });
+  app.querySelector('[data-pick-one="' + prefix + '"]')?.addEventListener("click", () => {
+    box.querySelectorAll("input").forEach((x, i) => x.checked = i === 0); update();
+  });
+  update();
+}
 function onlinePanelHtml() {
-  const gameOpts = GAMES.map(g => '<option value="' + g.id + '">' + g.icon + " " + esc(g.title) + "</option>").join("");
   return '<section class="panel online-panel"><div class="eyebrow">الغرف والبطولات</div>' +
-    '<h2>العب مع أصدقائك</h2><p class="muted" id="dbStatus">' + esc(dbStatusText()) + '</p>' +
+    '<h2>العب مع أصدقائك</h2><p class="muted">أنشئ غرفة واختر عدة ألعاب، ثم شارك الرابط مع أصدقائك.</p>' +
     '<div class="field"><label for="pname">اسمك</label><input id="pname" maxlength="20" value="' + esc(profileName()) + '"></div>' +
     '<div class="online-cols"><div><h3>إنشاء غرفة</h3>' +
     '<div class="field"><label>اسم الغرفة</label><input id="rname" maxlength="30" value="غرفة ' + esc(profileName()) + '"></div>' +
-    '<div class="field"><label>اللعبة</label><select id="rgame">' + gameOpts + '</select></div>' +
-    '<div class="row"><label>الجولات <select id="rrounds"><option>5</option><option selected>10</option><option>15</option><option>20</option></select></label>' +
+    '<div class="field"><label>اختر الألعاب</label>' + gamePickerHtml("r", store.get("hjn_room_games", [GAMES[0].id])) + '</div>' +
+    '<div class="row"><label>أسئلة لكل لعبة <select id="rrounds"><option>3</option><option>5</option><option selected>10</option><option>15</option><option>20</option></select></label>' +
     '<label>أقصى لاعبين <input id="rmax" type="number" min="2" max="50" value="8" style="width:80px"></label>' +
     '<label class="chip"><input type="checkbox" id="rpub" style="width:auto"> غرفة عامة</label></div>' +
-    '<div class="row" style="margin-top:10px"><button class="primary" id="createRoom" type="button">إنشاء غرفة</button></div></div>' +
+    '<div class="row" style="margin-top:10px"><button class="primary" id="createRoom" type="button">إنشاء الغرفة</button></div></div>' +
     '<div><h3>الانضمام إلى غرفة</h3><div class="row"><input id="joinCode" placeholder="رمز الغرفة" maxlength="6" style="text-transform:uppercase"><button id="joinRoom" type="button">انضمام</button></div>' +
     '<h3>البطولات</h3><div class="field"><label>اسم البطولة</label><input id="tname" maxlength="30" value="بطولة هجن"></div>' +
-    '<div class="field"><label>لعبة البطولة</label><select id="tgame">' + gameOpts + '</select></div>' +
-    '<div class="row"><label>أقصى لاعبين <select id="tmax"><option>4</option><option selected>8</option><option>16</option></select></label>' +
+    '<div class="field"><label>اختر ألعاب البطولة</label>' + gamePickerHtml("t", store.get("hjn_tour_games", [GAMES[0].id])) + '</div>' +
+    '<div class="row"><label>أسئلة لكل لعبة <select id="trounds"><option>3</option><option selected>5</option><option>10</option></select></label>' +
+    '<label>أقصى لاعبين <select id="tmax"><option>4</option><option selected>8</option><option>16</option></select></label>' +
     '<button class="primary" id="createTour" type="button">إنشاء بطولة</button></div>' +
     '<div class="row" style="margin-top:10px"><input id="tourCode" placeholder="رمز البطولة" maxlength="6" style="text-transform:uppercase"><button id="joinTour" type="button">فتح بطولة</button></div></div></div>' +
-    '<h3>الغرف العامة الآن</h3><div id="pubRooms"><small class="muted">جارٍ التحميل…</small></div></section>';
+    '<h3>الغرف العامة الآن</h3><div id="pubRooms"><small class="muted">لحظة واحدة…</small></div></section>';
 }
 function bindOnlinePanel() {
   const saveName = () => { const v = $("#pname").value.trim() || "لاعب"; store.set("hjn_profile_name", v); return v; };
   $("#pname").addEventListener("change", saveName);
+  $("#rrounds").value = String(store.get("hjn_room_rounds", 10));
+  $("#trounds").value = String(store.get("hjn_tour_rounds", 5));
+  bindGamePicker("r", "rrounds", (ids, per) => { store.set("hjn_room_games", ids); store.set("hjn_room_rounds", per); });
+  bindGamePicker("t", "trounds", (ids, per) => { store.set("hjn_tour_games", ids); store.set("hjn_tour_rounds", per); });
   $("#createRoom").addEventListener("click", busy($("#createRoom"), async () => {
     saveName(); await ensureDb();
     let code; do code = rid(5); while (await withTimeout(db.get("rooms/" + code), 8000));
+    const gameIds = pickedGameIds("r");
+    if (!gameIds.length) return toast("اختر لعبة واحدة على الأقل");
+    const roundsPerGame = Number($("#rrounds").value);
     const room = { hostId: db.uid, name: $("#rname").value.trim() || "غرفة " + profileName(), isPublic: $("#rpub").checked,
       maxPlayers: Math.min(50, Math.max(2, Number($("#rmax").value) || 8)), status: "lobby", createdAt: db.now(),
-      gameId: $("#rgame").value, rounds: Number($("#rrounds").value),
+      gameId: gameIds[0], gameIds, roundsPerGame, rounds: gameIds.length * roundsPerGame,
       players: { [db.uid]: playerRecord(true) } };
     await withTimeout(db.set("rooms/" + code, room), 10000);
     if (room.isPublic) await db.set("publicRooms/" + code, publicRecord(code, room)).catch(() => {});
@@ -813,8 +871,11 @@ function bindOnlinePanel() {
   $("#createTour").addEventListener("click", busy($("#createTour"), async () => {
     saveName(); await ensureDb();
     let code; do code = rid(5); while (await withTimeout(db.get("tournaments/" + code), 8000));
+    const gameIds = pickedGameIds("t");
+    if (!gameIds.length) return toast("اختر لعبة واحدة على الأقل");
+    const roundsPerGame = Number($("#trounds").value);
     await withTimeout(db.set("tournaments/" + code, { hostId: db.uid, name: $("#tname").value.trim() || "بطولة هجن",
-      gameId: $("#tgame").value, rounds: 10, maxPlayers: Number($("#tmax").value), status: "lobby", createdAt: db.now(),
+      gameId: gameIds[0], gameIds, roundsPerGame, rounds: gameIds.length * roundsPerGame, maxPlayers: Number($("#tmax").value), status: "lobby", createdAt: db.now(),
       players: { [db.uid]: playerRecord(true) } }), 10000);
     openTournament(code);
   }));
@@ -826,17 +887,16 @@ function bindOnlinePanel() {
     if (!t) return toast("لا توجد بطولة بهذا الرمز");
     openTournament(code);
   }));
-  ensureDb().then(() => {
-    const el = $("#dbStatus"); if (el) el.textContent = dbStatusText();
-    watchPublic();
-  }).catch(e => { const el = $("#dbStatus"); if (el) el.textContent = "تعذر الاتصال: " + e.message; });
+  ensureDb().then(watchPublic).catch(() => {
+    const el = $("#pubRooms"); if (el) el.innerHTML = '<small class="muted">لا توجد غرف عامة الآن.</small>';
+  });
 }
 function playerRecord(host = false) {
   return { name: profileName(), online: true, ready: host, score: 0, correct: 0, joinedAt: Date.now(), lastSeen: Date.now() };
 }
 function publicRecord(code, room) {
   return { name: room.name, hostName: room.players?.[room.hostId]?.name || "", count: Object.keys(room.players || {}).length,
-    max: room.maxPlayers, gameId: room.gameId, ts: Date.now() };
+    max: room.maxPlayers, gameId: room.gameId, gameIds: roomPlaylist(room).map(x => x.gameId), ts: Date.now() };
 }
 function watchPublic() {
   publicOff?.();
@@ -845,7 +905,7 @@ function watchPublic() {
     const list = Object.entries(v || {}).filter(([, r]) => Date.now() - (r.ts || 0) < 120000 && r.count < r.max);
     el.innerHTML = list.length ? list.map(([c, r]) =>
       '<div class="scorerow"><span><b>' + esc(r.name) + "</b> (" + esc(c) + ")<br><small>المضيف: " + esc(r.hostName) + " · " +
-      esc(gameById[r.gameId]?.title || "") + " · " + r.count + "/" + r.max + '</small></span><button type="button" data-pj="' + esc(c) + '">انضمام</button></div>').join("")
+      esc((Array.isArray(r.gameIds) ? r.gameIds.length : Object.keys(r.gameIds || {}).length) > 1 ? ((Array.isArray(r.gameIds) ? r.gameIds.length : Object.keys(r.gameIds || {}).length) + " ألعاب") : (gameById[r.gameId]?.title || "")) + " · " + r.count + "/" + r.max + '</small></span><button type="button" data-pj="' + esc(c) + '">انضمام</button></div>').join("")
       : '<small class="muted">لا توجد غرف عامة الآن. أنشئ واحدة وفعّل «غرفة عامة».</small>';
     el.querySelectorAll("[data-pj]").forEach(b => b.addEventListener("click", () => openRoom(b.dataset.pj)));
   });
@@ -862,7 +922,7 @@ function cleanupTourCtx() {
 }
 async function openRoom(code) {
   cleanupTimers(); cleanupTourCtx();
-  app.innerHTML = '<section class="panel"><h2>جارٍ فتح الغرفة ' + esc(code) + '…</h2><p class="muted">' + esc(dbStatusText()) + "</p></section>";
+  app.innerHTML = '<section class="panel"><h2>لحظة واحدة…</h2><p class="muted">نجهز غرفتك.</p></section>';
   try {
     await ensureDb();
     const room = await withTimeout(db.get("rooms/" + code), 10000);
@@ -886,14 +946,14 @@ async function openRoom(code) {
     }, 5000) };
     history.replaceState(null, "", location.pathname + "?room=" + code);
     roomCtx.off = db.on("rooms/" + code, r => onRoomUpdate(r));
-  } catch (e) {
-    toast(e.message || "تعذر فتح الغرفة");
+  } catch {
+    toast("لم نجد هذه الغرفة، تأكد من الرمز");
     renderHome();
   }
 }
 function roomSignature(room) {
   const p = Object.entries(room.players || {}).map(([u, x]) => [u, x.name, x.ready, x.online, x.score, x.correct, x.finishedAt || 0].join(":")).join(",");
-  return [room.status, room.hostId, room.gameId, room.rounds, room.maxPlayers, room.name, room.play?.seed || "", p].join("|");
+  return [room.status, room.hostId, roomPlaylist(room).map(x => x.gameId).join(","), room.roundsPerGame || room.rounds, room.maxPlayers, room.name, room.play?.seed || "", p].join("|");
 }
 function onRoomUpdate(room) {
   if (!roomCtx) return;
@@ -909,6 +969,12 @@ function onRoomUpdate(room) {
   const sig = roomSignature(room);
   if (sig === roomCtx.sig && room.status !== "finished") return;
   roomCtx.sig = sig;
+  const active = document.activeElement;
+  if (room.status === "lobby" && room.hostId === db.uid && active?.closest?.(".game-picker, #hostRounds, #hostMax")) {
+    clearTimeout(roomCtx.renderTimer);
+    roomCtx.renderTimer = setTimeout(() => { if (roomCtx?.room?.status === "lobby" && !state?.online) renderLobby(roomCtx.room); }, 1600);
+    return;
+  }
   if (state?.online && state.online.finishedMe) return renderOnlineResult();
   renderLobby(room);
 }
@@ -918,26 +984,29 @@ function renderLobby(room) {
   const isHost = room.hostId === db.uid;
   const players = Object.entries(room.players || {}).sort((a, b) => (a[1].joinedAt || 0) - (b[1].joinedAt || 0));
   const readyCount = players.filter(([, p]) => p.ready).length;
-  db.update({ ["rooms/" + code + "/players/" + db.uid + "/seen50"]: seenRecent(profileName(), room.gameId) }).catch(() => {});
+  const playlist = roomPlaylist(room);
+  const seenGames = {};
+  for (const x of playlist) seenGames[x.gameId] = seenRecent(profileName(), x.gameId);
+  db.update({ ["rooms/" + code + "/players/" + db.uid + "/seen50"]: seenRecent(profileName(), playlist[0].gameId),
+    ["rooms/" + code + "/players/" + db.uid + "/seenGames"]: seenGames }).catch(() => {});
   if (isHost && room.isPublic) db.set("publicRooms/" + code, publicRecord(code, room)).catch(() => {});
-  const gameOpts = GAMES.map(g => '<option value="' + g.id + '"' + (g.id === room.gameId ? " selected" : "") + ">" + g.icon + " " + esc(g.title) + "</option>").join("");
   app.innerHTML = '<section class="panel"><div class="eyebrow">غرفة ' + (room.tournamentId ? "مواجهة بطولة" : "") + '</div>' +
-    "<h2>" + esc(room.name) + '</h2><p class="muted">' + esc(dbStatusText()) + "</p>" +
+    "<h2>" + esc(room.name) + '</h2><p class="muted">شارك الرابط مع أصدقائك، واضغط «أنا جاهز» عندما تستعد.</p>' +
     '<div class="row"><span class="pill">الرمز: <b dir="ltr">' + esc(code) + '</b></span>' +
     '<button id="copyRoom" type="button">🔗 نسخ رابط الدعوة</button>' +
     '<span class="pill">الجاهزون: <b>' + readyCount + "/" + players.length + "</b></span></div>" +
     '<div class="scoreboard">' + players.map(([u, p]) =>
       '<div class="scorerow"><span>' + (p.online ? "🟢" : "⚪") + " " + esc(p.name) + (u === room.hostId ? " 👑 المضيف" : "") + (u === db.uid ? " (أنت)" : "") +
       "</span><b>" + (p.ready ? "جاهز ✅" : "ينتظر…") + (isHost && u !== db.uid ? ' <button type="button" data-kick="' + esc(u) + '">إزالة</button>' : "") + "</b></div>").join("") + "</div>" +
-    (isHost ? '<div class="field"><label>اللعبة</label><select id="hostGame">' + gameOpts + "</select></div>" +
-      '<div class="row"><label>الجولات <select id="hostRounds">' + [5, 10, 15, 20].map(n => '<option' + (n === room.rounds ? " selected" : "") + ">" + n + "</option>").join("") + "</select></label>" +
+    (isHost ? '<div class="field"><label>اختر الألعاب</label>' + gamePickerHtml("host", playlist.map(x => x.gameId)) + "</div>" +
+      '<div class="row"><label>أسئلة لكل لعبة <select id="hostRounds">' + [3, 5, 10, 15, 20].map(n => '<option' + (n === playlist[0].rounds ? " selected" : "") + ">" + n + "</option>").join("") + "</select></label>" +
       '<label>أقصى لاعبين <input id="hostMax" type="number" min="2" max="50" value="' + room.maxPlayers + '" style="width:80px"></label></div>'
-      : '<p class="muted">اللعبة: <b>' + esc(gameById[room.gameId]?.title || room.gameId) + "</b> · الجولات: " + room.rounds + "</p>") +
+      : '<p class="muted">الألعاب: <b>' + esc(playlistTitles(playlist)) + "</b><br>" + playlist[0].rounds + " أسئلة لكل لعبة · المجموع " + playlistTotal(playlist) + " سؤالًا</p>") +
     '<div class="row" style="margin-top:14px">' +
     '<button id="readyBtn" type="button">' + (room.players[db.uid].ready ? "إلغاء الجاهزية" : "أنا جاهز ✅") + "</button>" +
-    (isHost ? '<button class="primary" id="startRoom" type="button">ابدأ اللعبة للجميع</button>' : '<span class="muted">بانتظار المضيف لبدء اللعبة…</span>') +
+    (isHost ? '<button class="primary" id="startRoom" type="button">ابدأ اللعب للجميع</button>' : '<span class="muted">بانتظار المضيف لبدء اللعب…</span>') +
     '<button id="leaveRoom" type="button">مغادرة الغرفة</button></div>' +
-    '<p class="muted">يلعب الجميع نفس الأسئلة في نفس الوقت، ولا يتكرر سؤال لأي لاعب قبل مرور 50 سؤالًا على الأقل.</p></section>';
+    '<p class="muted">يلعب الجميع الألعاب المختارة بالترتيب، ونفس الأسئلة في نفس الوقت.</p></section>';
   $("#copyRoom").addEventListener("click", async () => {
     const url = location.origin + location.pathname + "?room=" + code;
     try { await navigator.clipboard.writeText(url); toast("تم نسخ رابط الغرفة"); } catch { prompt("انسخ رابط الغرفة:", url); }
@@ -950,22 +1019,33 @@ function renderLobby(room) {
     await withTimeout(db.remove("rooms/" + code + "/players/" + b.dataset.kick), 8000);
   })));
   if (isHost) {
-    const saveSettings = async () => {
-      await db.update({ ["rooms/" + code + "/gameId"]: $("#hostGame").value,
-        ["rooms/" + code + "/rounds"]: Number($("#hostRounds").value),
-        ["rooms/" + code + "/maxPlayers"]: Math.min(50, Math.max(2, Number($("#hostMax").value) || 8)) }).catch(e => toast(e.message));
+    let saveTimer = 0;
+    const saveSettings = () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveSettingsNow, 500); };
+    const saveSettingsNow = async () => {
+      const gameIds = pickedGameIds("host");
+      if (!gameIds.length) return;
+      const roundsPerGame = Number($("#hostRounds").value);
+      await db.update({ ["rooms/" + code + "/gameId"]: gameIds[0],
+        ["rooms/" + code + "/gameIds"]: gameIds,
+        ["rooms/" + code + "/roundsPerGame"]: roundsPerGame,
+        ["rooms/" + code + "/rounds"]: gameIds.length * roundsPerGame,
+        ["rooms/" + code + "/maxPlayers"]: Math.min(50, Math.max(2, Number($("#hostMax").value) || 8)) }).catch(() => toast("لم تُحفظ التغييرات، حاول مرة أخرى"));
     };
-    $("#hostGame").addEventListener("change", saveSettings);
-    $("#hostRounds").addEventListener("change", saveSettings);
+    bindGamePicker("host", "hostRounds", saveSettings);
     $("#hostMax").addEventListener("change", saveSettings);
     $("#startRoom").addEventListener("click", busy($("#startRoom"), async () => {
       const fresh = await withTimeout(db.get("rooms/" + code), 8000);
       const ps = Object.entries(fresh.players || {}).filter(([, p]) => p.online);
-      if (ps.length < 2) return toast("تحتاج لاعبين اثنين على الأقل. شارك رابط الدعوة، أو افتح الرابط في تبويب ثانٍ للتجربة المحلية.");
-      const blocked = [...new Set(ps.flatMap(([, p]) => Array.isArray(p.seen50) ? p.seen50 : Object.values(p.seen50 || {})))].slice(0, 2000);
+      if (ps.length < 2) return toast("ادعُ لاعبًا آخر أولًا بمشاركة رابط الغرفة");
+      const freshPlaylist = roomPlaylist(fresh);
+      const blocked = [...new Set(ps.flatMap(([, p]) => [
+        ...(Array.isArray(p.seen50) ? p.seen50 : Object.values(p.seen50 || {})),
+        ...Object.values(p.seenGames || {}).flatMap(v => Array.isArray(v) ? v : Object.values(v || {}))
+      ]))].slice(0, 4000);
       const seed = Date.now().toString(36) + rid(4);
       const updates = { ["rooms/" + code + "/status"]: "playing",
-        ["rooms/" + code + "/play"]: { seed, gameId: fresh.gameId, rounds: fresh.rounds, startedAt: Date.now(), blocked },
+        ["rooms/" + code + "/play"]: { seed, gameId: freshPlaylist[0].gameId, gameIds: freshPlaylist.map(x => x.gameId),
+          roundsPerGame: freshPlaylist[0].rounds, rounds: playlistTotal(freshPlaylist), startedAt: Date.now(), blocked },
         ["rooms/" + code + "/answers"]: null };
       for (const [u] of ps) {
         updates["rooms/" + code + "/players/" + u + "/score"] = 0;
@@ -982,26 +1062,26 @@ function startOnlineGame(room) {
   const play = room.play;
   const entries = Object.entries(room.players || {}).sort((a, b) => (a[1].joinedAt || 0) - (b[1].joinedAt || 0));
   const meIndex = Math.max(0, entries.findIndex(([u]) => u === db.uid));
-  startGame(play.gameId, { rounds: play.rounds, players: entries.map(([, p]) => p.name), speed: 1, seed: play.seed,
+  const playlist = playlistFor(play.gameId, { gameIds: play.gameIds, roundsPerGame: play.roundsPerGame || play.rounds });
+  startGame(play.gameId, { playlist, rounds: playlistTotal(playlist), players: entries.map(([, p]) => p.name), speed: 1, seed: play.seed,
     online: { code: roomCtx.code, uids: entries.map(([u]) => u), tournamentId: room.tournamentId || null, matchId: room.matchId || null },
     meIndex, blocked: Array.isArray(play.blocked) ? play.blocked : Object.values(play.blocked || {}) });
 }
 async function onlineAfterAnswer(ok, pts) {
-  const code = state.online.code, round = state.round, me = currentPlayer();
+  const code = state.online.code, round = state.globalRound, me = currentPlayer();
   try {
     await withTimeout(db.update({
       ["rooms/" + code + "/answers/" + round + "/" + db.uid]: { ok, pts, at: Date.now() },
       ["rooms/" + code + "/players/" + db.uid + "/score"]: me.score,
       ["rooms/" + code + "/players/" + db.uid + "/correct"]: me.correct
     }), 10000);
-  } catch (e) { toast("تعذر إرسال الإجابة: " + e.message); }
+  } catch { toast("لم تصل إجابتك، تابع اللعب"); }
   let advanced = false;
   const advance = () => {
-    if (advanced || !state?.online || state.round !== round) return;
+    if (advanced || !state?.online || state.globalRound !== round) return;
     advanced = true;
     roomCtx?.ansOff?.();
-    state.round++;
-    nextRound();
+    advanceQuestion();
   };
   roomCtx.ansOff?.();
   roomCtx.ansOff = db.on("rooms/" + code + "/answers/" + round, answers => {
@@ -1025,7 +1105,7 @@ async function onlineAfterAnswer(ok, pts) {
 function renderOnlineResult() {
   const code = state.online.code, me = currentPlayer();
   state.online.finishedMe = true;
-  const gameTitle = state.game.title, seed = state.seed;
+  const gameTitle = playlistTitles(state.playlist), seed = state.seed;
   if (!state.online.resultWritten) {
     state.online.resultWritten = true;
     db.update({ ["rooms/" + code + "/players/" + db.uid + "/score"]: me.score,
@@ -1090,7 +1170,7 @@ async function leaveRoom(quitGame) {
 }
 async function openTournament(code) {
   cleanupTimers(); cleanupRoomCtx();
-  app.innerHTML = '<section class="panel"><h2>جارٍ فتح البطولة ' + esc(code) + '…</h2></section>';
+  app.innerHTML = '<section class="panel"><h2>لحظة واحدة…</h2><p class="muted">نجهز بطولتك.</p></section>';
   try {
     await ensureDb();
     const t = await withTimeout(db.get("tournaments/" + code), 10000);
@@ -1121,7 +1201,7 @@ async function openTournament(code) {
       tourCtx.sig = sig;
       renderTournament(v);
     });
-  } catch (e) { toast(e.message || "تعذر فتح البطولة"); renderHome(); }
+  } catch { toast("لم نجد هذه البطولة، تأكد من الرمز"); renderHome(); }
 }
 function tourPlayerName(t, uid) { return uid ? esc(t.players?.[uid]?.name || "لاعب") : "بانتظار الفائز"; }
 function renderTournament(t) {
@@ -1142,9 +1222,8 @@ function renderTournament(t) {
       }).join("") + "</div>";
   }
   app.innerHTML = '<section class="panel"><div class="eyebrow">بطولة</div><h2>🏆 ' + esc(t.name) + "</h2>" +
-    '<p class="muted">' + esc(dbStatusText()) + "</p>" +
     '<div class="row"><span class="pill">الرمز: <b dir="ltr">' + esc(code) + '</b></span><button id="copyTour" type="button">🔗 نسخ رابط البطولة</button>' +
-    '<span class="pill">اللعبة: <b>' + esc(gameById[t.gameId]?.title || t.gameId) + '</b></span><span class="pill">اللاعبون: <b>' + players.length + "/" + t.maxPlayers + "</b></span></div>" +
+    '<span class="pill">الألعاب: <b>' + esc(playlistTitles(roomPlaylist(t))) + '</b></span><span class="pill">اللاعبون: <b>' + players.length + "/" + t.maxPlayers + "</b></span></div>" +
     (t.champion ? '<div class="feedback ok"><b>🏆 بطل البطولة: ' + tourPlayerName(t, t.champion) + "</b></div>" : "") +
     '<div class="scoreboard">' + players.map(([u, p]) =>
       '<div class="scorerow"><span>' + (p.online ? "🟢" : "⚪") + " " + esc(p.name) + (u === t.hostId ? " 👑 المضيف" : "") + (u === db.uid ? " (أنت)" : "") +
@@ -1212,7 +1291,8 @@ async function joinMatch(tid, mid) {
   if (m.roomCode) { cleanupTourCtx(); return openRoom(m.roomCode); }
   let code; do code = rid(5); while (await withTimeout(db.get("rooms/" + code), 8000));
   await withTimeout(db.set("rooms/" + code, { hostId: db.uid, name: t.name + " — مواجهة", isPublic: false,
-    maxPlayers: 2, status: "lobby", createdAt: Date.now(), gameId: t.gameId, rounds: t.rounds || 10,
+    maxPlayers: 2, status: "lobby", createdAt: Date.now(), gameId: t.gameId, gameIds: roomPlaylist(t).map(x => x.gameId),
+    roundsPerGame: roomPlaylist(t)[0].rounds, rounds: playlistTotal(roomPlaylist(t)),
     tournamentId: tid, matchId: mid, matchPlayers: { [m.p1]: true, [m.p2]: true },
     players: { [db.uid]: playerRecord(true) } }), 10000);
   const won = await db.tx("tournaments/" + tid + "/matches/" + mid + "/roomCode", v => v ? undefined : code).catch(() => false);
