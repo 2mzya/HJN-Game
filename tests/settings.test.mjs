@@ -1,0 +1,28 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { parsePoints, formatPoints, normalizeScoreSettings, applyPoints, riskPoints, normalizeProfile } from "../online.js";
+assert.equal(parsePoints("-12.5"), -12.5);
+assert.equal(parsePoints("37,25"), 37.25);
+assert.equal(formatPoints(-0.001), "0");
+assert.equal(formatPoints(-25.5), "-25.5");
+assert.deepEqual(normalizeScoreSettings({}), { startScore: 0, correctPoints: 100, wrongPoints: 0, riskEnabled: false, riskMax: 500 });
+assert.deepEqual(normalizeScoreSettings({ startScore: -50.5, correctPoints: 12.5, wrongPoints: -7.25, riskEnabled: true, riskMax: 0 }),
+  { startScore: -50.5, correctPoints: 12.5, wrongPoints: -7.25, riskEnabled: true, riskMax: 0 });
+assert.equal(applyPoints(10, -25.5), -15.5);
+assert.equal(applyPoints(-15.5, -10), -25.5);
+assert.equal(riskPoints(true, 37.5, 500), 37.5);
+assert.equal(riskPoints(false, 37.5, 500), -37.5);
+assert.equal(riskPoints(false, 900, 500), -500);
+assert.equal(normalizeProfile({ name: "محمد", stats: { totalScore: -40.5, bestScore: -5.25 } }).stats.totalScore, -40.5);
+const app = readFileSync(new URL("../app.js", import.meta.url), "utf8");
+const index = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+const rules = JSON.parse(readFileSync(new URL("../firebase-rules.json", import.meta.url), "utf8")).rules;
+assert.ok(app.includes("renderActionChoice"));
+assert.ok(app.includes("جولة مخاطرة"));
+assert.ok(app.includes("renderHistory"));
+assert.ok(app.includes("hjn_theme"));
+assert.ok(!app.includes("Math.max(0, p.score"));
+assert.ok(index.includes('id="themeBtn"') && index.includes('id="historyBtn"'));
+assert.ok(rules.rooms.$code.players.$uid.score[".validate"].includes("-1000000"));
+assert.ok(rules.tournaments.$code.riskEnabled);
+console.log("settings, risk, history, theme ok");

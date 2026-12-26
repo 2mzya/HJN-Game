@@ -31,10 +31,10 @@
             ".validate": "newData.isNumber() && newData.val() >= 0"
           },
           "totalScore": {
-            ".validate": "newData.isNumber() && newData.val() >= 0"
+            ".validate": "newData.isNumber() && newData.val() >= -1000000 && newData.val() <= 1000000"
           },
           "bestScore": {
-            ".validate": "newData.isNumber() && newData.val() >= 0"
+            ".validate": "newData.isNumber() && newData.val() >= -1000000 && newData.val() <= 1000000"
           },
           "correct": {
             ".validate": "newData.isNumber() && newData.val() >= 0"
@@ -94,7 +94,7 @@
               ".validate": "newData.isString() && newData.val().length <= 16"
             },
             "score": {
-              ".validate": "newData.isNumber() && newData.val() >= 0"
+              ".validate": "newData.isNumber() && newData.val() >= -1000000 && newData.val() <= 1000000"
             },
             "correct": {
               ".validate": "newData.isNumber() && newData.val() >= 0"
@@ -133,6 +133,26 @@
         },
         "matchPlayers": {
           ".write": "auth != null && data.parent().child('hostId').val() === auth.uid"
+        },
+        "startScore": {
+          ".write": "auth != null && data.parent().child('hostId').val() === auth.uid",
+          ".validate": "newData.isNumber() && newData.val() >= -100000 && newData.val() <= 100000"
+        },
+        "correctPoints": {
+          ".write": "auth != null && data.parent().child('hostId').val() === auth.uid",
+          ".validate": "newData.isNumber() && newData.val() >= -100000 && newData.val() <= 100000"
+        },
+        "wrongPoints": {
+          ".write": "auth != null && data.parent().child('hostId').val() === auth.uid",
+          ".validate": "newData.isNumber() && newData.val() >= -100000 && newData.val() <= 100000"
+        },
+        "riskEnabled": {
+          ".write": "auth != null && data.parent().child('hostId').val() === auth.uid",
+          ".validate": "newData.isBoolean()"
+        },
+        "riskMax": {
+          ".write": "auth != null && data.parent().child('hostId').val() === auth.uid",
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100000"
         }
       }
     },
@@ -198,7 +218,7 @@
               ".validate": "newData.isString() && newData.val().length <= 16"
             },
             "score": {
-              ".validate": "newData.isNumber() && newData.val() >= 0"
+              ".validate": "newData.isNumber() && newData.val() >= -1000000 && newData.val() <= 1000000"
             },
             "correct": {
               ".validate": "newData.isNumber() && newData.val() >= 0"
@@ -245,6 +265,26 @@
         },
         "createdAt": {
           ".write": "auth != null && data.parent().child('hostId').val() === auth.uid"
+        },
+        "startScore": {
+          ".write": "auth != null && data.parent().child('hostId').val() === auth.uid",
+          ".validate": "newData.isNumber() && newData.val() >= -100000 && newData.val() <= 100000"
+        },
+        "correctPoints": {
+          ".write": "auth != null && data.parent().child('hostId').val() === auth.uid",
+          ".validate": "newData.isNumber() && newData.val() >= -100000 && newData.val() <= 100000"
+        },
+        "wrongPoints": {
+          ".write": "auth != null && data.parent().child('hostId').val() === auth.uid",
+          ".validate": "newData.isNumber() && newData.val() >= -100000 && newData.val() <= 100000"
+        },
+        "riskEnabled": {
+          ".write": "auth != null && data.parent().child('hostId').val() === auth.uid",
+          ".validate": "newData.isBoolean()"
+        },
+        "riskMax": {
+          ".write": "auth != null && data.parent().child('hostId').val() === auth.uid",
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100000"
         }
       }
     }

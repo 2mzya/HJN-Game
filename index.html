@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>HJN · هجن — ألعاب جماعية سريعة</title>
 <meta name="description" content="HJN هجن: ملفك الشخصي بصورتك، ثم غرفة أو بطولة أو لعب فردي. 19 لعبة عربية سريعة واختيار عدة ألعاب في المرة الواحدة.">
-<meta name="theme-color" content="#14100b">
+<meta name="theme-color" content="#fff8ec">
+<script>try{document.documentElement.dataset.theme=JSON.parse(localStorage.getItem("hjn_theme"))==="dark"?"dark":"light"}catch{document.documentElement.dataset.theme="light"}</script>
 <meta property="og:title" content="HJN · هجن">
 <meta property="og:description" content="19 لعبة عربية سريعة ببيانات غنية وتحديات جماعية.">
 <meta property="og:type" content="website">
@@ -22,6 +23,8 @@
 <nav>
 <button class="ghost profile-chip" id="profileChip" type="button" aria-label="ملفي الشخصي"></button>
 <button class="ghost" id="howBtn" type="button">كيف تلعب؟</button>
+<button class="ghost" id="historyBtn" type="button">📜 السجل</button>
+<button class="ghost" id="themeBtn" type="button" aria-pressed="false">🌙 ليلي</button>
 <button class="ghost" id="soundBtn" type="button" aria-pressed="false">الصوت: إيقاف</button>
 </nav>
 </header>
@@ -35,6 +38,7 @@
 <p>أولًا أنشئ ملفك الشخصي باسمك وصورتك، ثم اختر: غرفة مع الأصدقاء، أو بطولة، أو لعب فردي. لكل طريقة إعداداتها الخاصة.</p>
 <p>في الغرفة اختر عدة ألعاب تُلعب بالترتيب، وشارك رابط الدعوة مع أصدقائك، واضغط «أنا جاهز»، وسيبدأ المضيف اللعب للجميع.</p>
 <p>في البطولة يتواجه اللاعبون، والفائز يتأهل حتى النهائي.</p>
+<p>يختار المضيف النقاط الابتدائية ونقاط الصحيحة والخاطئة، ويمكن أن تكون عشرية أو سالبة وتنزل تحت الصفر، مع جولة مخاطرة اختيارية في النهاية. تجد نتائجك ومراجعة أسئلتك في «السجل».</p>
 <button id="howClose" type="button">فهمت</button>
 </dialog>
 <div id="toast" role="status"></div>

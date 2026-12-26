@@ -138,7 +138,36 @@ export function normalizeProfile(raw, legacyName = "") {
     color: PROFILE_COLORS.includes(p.color) ? p.color : PROFILE_COLORS[0],
     createdAt: num(p.createdAt) || Date.now(),
     updatedAt: num(p.updatedAt),
-    stats: { games: num(stats.games), wins: num(stats.wins), totalScore: num(stats.totalScore), bestScore: num(stats.bestScore), correct: num(stats.correct) }
+    stats: { games: num(stats.games), wins: num(stats.wins), totalScore: parsePoints(stats.totalScore, 0), bestScore: parsePoints(stats.bestScore, 0), correct: num(stats.correct) }
   };
 }
 export function profileComplete(p) { return cleanProfileName(p?.name).length >= 2; }
+export function parsePoints(v, fallback = 0) {
+  if (v === null || v === undefined || String(v).trim() === "") return fallback;
+  const n = Number(String(v).replace(",", "."));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.round(Math.min(100000, Math.max(-100000, n)) * 100) / 100;
+}
+export function formatPoints(v) {
+  const n = Math.round((Number(v) || 0) * 100) / 100;
+  return Object.is(n, -0) ? "0" : String(n);
+}
+export function normalizeScoreSettings(raw = {}) {
+  const o = raw && typeof raw === "object" ? raw : {};
+  return {
+    startScore: parsePoints(o.startScore, 0),
+    correctPoints: parsePoints(o.correctPoints, 100),
+    wrongPoints: parsePoints(o.wrongPoints, 0),
+    riskEnabled: o.riskEnabled === true,
+    riskMax: Math.abs(parsePoints(o.riskMax, 500))
+  };
+}
+export function applyPoints(score, pts) {
+  return Math.round(((Number(score) || 0) + (Number(pts) || 0)) * 100) / 100;
+}
+export function riskPoints(ok, wager, riskMax = 0) {
+  let w = Math.abs(parsePoints(wager, 0));
+  const max = Math.abs(parsePoints(riskMax, 0));
+  if (max > 0) w = Math.min(w, max);
+  return ok ? w : -w;
+}
