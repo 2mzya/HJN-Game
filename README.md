@@ -24,7 +24,7 @@
 
 ## النشر
 
-GitHub Pages عبر GitHub Actions من ملف `.github/workflows/pages.yml`، بكوميت واحد `V2026.12.08`. ملف `firebase_config.js` في المستودع يحمل إعدادات المشروع الحقيقية ويجب الحفاظ عليه عند النشر، وقواعد قاعدة البيانات في `firebase-rules.json` تُنشر معه.
+GitHub Pages عبر GitHub Actions من ملف `.github/workflows/pages.yml`، بكوميت واحد `V2026.12.09`. ملف `firebase_config.js` في المستودع يحمل إعدادات المشروع الحقيقية ويجب الحفاظ عليه عند النشر، وقواعد قاعدة البيانات في `firebase-rules.json` تُنشر معه.
 
 ## الحقوق
 
