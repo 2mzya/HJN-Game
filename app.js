@@ -1,5 +1,5 @@
 import { DATA } from "./data.js";
-import { getDb, withTimeout, cleanCode, rid, bracketPairs, nextSlot, normalizePlaylist, playlistTotal } from "./online.js";
+import { getDb, withTimeout, cleanCode, rid, bracketPairs, nextSlot, normalizePlaylist, playlistTotal, PROFILE_EMOJIS, PROFILE_COLORS, cleanProfileName, validAvatar, normalizeProfile, profileComplete } from "./online.js";
 
 const app = document.getElementById("app");
 const toastEl = document.getElementById("toast");
@@ -41,6 +41,56 @@ syncSoundBtn();
 const how = $("#how");
 $("#howBtn").addEventListener("click", () => { try { how.showModal(); } catch { how.setAttribute("open", ""); } });
 $("#howClose").addEventListener("click", () => how.close());
+let profile = normalizeProfile(store.get("hjn_profile", null), store.get("hjn_profile_name", ""));
+let pendingIntent = null;
+function saveProfileLocal() {
+  store.set("hjn_profile", profile);
+  store.set("hjn_profile_name", profile.name);
+}
+function avatarHtml(person, cls = "") {
+  const obj = person && typeof person === "object" ? person : { name: person || "لاعب" };
+  const color = PROFILE_COLORS.includes(obj.color) ? obj.color : PROFILE_COLORS[0];
+  const avatar = validAvatar(obj.avatar) ? obj.avatar : "";
+  const inner = avatar.startsWith("data:image/")
+    ? '<img src="' + esc(avatar) + '" alt="">'
+    : esc(avatar || cleanProfileName(obj.name).slice(0, 1) || "؟");
+  return '<span class="avatar ' + cls + '" style="background:' + color + '" aria-hidden="true">' + inner + '</span>';
+}
+function playerLabel(person) {
+  const obj = person && typeof person === "object" ? person : { name: person || "لاعب" };
+  return '<span class="player-label">' + avatarHtml(obj, "sm") + '<span>' + esc(obj.name || "لاعب") + '</span></span>';
+}
+function updateProfileChip() {
+  const chip = $("#profileChip");
+  if (!chip) return;
+  chip.innerHTML = avatarHtml(profile, "sm") + '<span>' + esc(profileComplete(profile) ? profile.name : "ملفي") + '</span>';
+}
+async function syncProfile() {
+  try {
+    await ensureDb();
+    await withTimeout(db.set("profiles/" + db.uid, profile), 10000);
+  } catch {}
+}
+function recordStats(delta) {
+  const st = profile.stats;
+  st.games += delta.games || 0;
+  st.wins += delta.wins || 0;
+  st.totalScore += delta.totalScore || 0;
+  st.correct += delta.correct || 0;
+  st.bestScore = Math.max(st.bestScore, delta.bestScore || 0);
+  profile.updatedAt = Date.now();
+  saveProfileLocal();
+  updateProfileChip();
+  syncProfile();
+}
+function stepsHtml(step) {
+  const labels = ["ملفك الشخصي", "طريقة اللعب", "الإعدادات"];
+  return '<ol class="steps" aria-label="خطوات البدء">' + labels.map((label, i) =>
+    '<li class="' + (i + 1 === step ? "active" : i + 1 < step ? "done" : "") + '"><b>' + (i + 1) + '</b><span>' + label + '</span></li>').join("") + '</ol>';
+}
+
+$("#profileChip")?.addEventListener("click", () => renderProfile());
+updateProfileChip();
 
 function hashSeed(str) {
   let h = 2166136261;
@@ -289,70 +339,228 @@ function cleanupTimers() {
 }
 function totalData() { return DATA.countries.length + DATA.animals.length + DATA.foods.length + DATA.objects.length + DATA.nature.length + DATA.professions.length + DATA.proverbs.length + DATA.riddles.length + DATA.emoji.length + camelNames.length; }
 
-function renderHome(filter = "") {
-  cleanupTimers(); state = null;
-  const best = store.get("hjn_best", {});
-  const q = norm(filter);
-  const list = GAMES.filter(g => !q || norm(g.title + " " + g.desc).includes(q));
-  app.innerHTML =
-    '<section class="hero"><div class="eyebrow">HJN · هجن</div>' +
-    '<h1>العب مع أصدقائك.<br><span class="gold">بكل سهولة.</span></h1>' +
-    '<p>اختر لعبة واحدة أو عدة ألعاب، وادعُ أصدقاءك إلى غرفة أو بطولة.</p></section>' +
-    onlinePanelHtml() +
-    '<div class="toolbar"><input class="search" id="search" type="search" placeholder="ابحث عن لعبة…" value="' + esc(filter) + '" aria-label="بحث عن لعبة">' +
-    '<button id="randomGame" type="button">🎲 لعبة عشوائية</button></div>' +
-    '<section class="grid">' + list.map(g =>
-      '<button class="card" type="button" data-game="' + g.id + '"><span class="icon">' + g.icon + '</span><h3>' + esc(g.title) + '</h3><p>' + esc(g.desc) + '</p>' +
-      (best[g.id] ? '<span class="badge">أفضل نتيجة: ' + best[g.id] + '</span>' : '') + '</button>').join("") + '</section>' +
-    (list.length ? '' : '<p class="muted">لا توجد لعبة مطابقة لبحثك.</p>');
-  const search = $("#search");
-  search.addEventListener("input", () => {
-    const v = search.value, pos = search.selectionStart;
-    renderHome(v);
-    const s2 = $("#search"); s2.focus(); s2.setSelectionRange(pos, pos);
+function renderProfile(intent = null) {
+  cleanupTimers(); cleanupRoomCtx(); cleanupTourCtx(); publicOff?.(); publicOff = null; state = null;
+  if (intent) pendingIntent = intent;
+  const draft = { ...profile, stats: { ...profile.stats } };
+  let touched = false;
+  const stats = draft.stats;
+  app.innerHTML = '<section class="panel profile-panel">' + stepsHtml(1) +
+    '<div class="eyebrow">أهلًا بك في هجن</div><h2>ملفك الشخصي أولًا</h2>' +
+    '<p class="muted">اختر اسمك وصورتك مرة واحدة، وستظهر معك في الغرف والبطولات والنتائج.</p>' +
+    '<div class="profile-editor"><div class="profile-preview" id="profilePreview">' + avatarHtml(draft, "xl") +
+    '<b id="profilePreviewName">' + esc(draft.name || "اسمك هنا") + '</b>' +
+    (stats.games ? '<small>' + stats.games + ' لعبة · ' + stats.wins + ' فوز · أفضل نتيجة ' + stats.bestScore + '</small>' : '<small>جاهز لأول لعبة؟</small>') + '</div>' +
+    '<div class="profile-fields">' +
+    '<div class="field"><label for="profileName">اسمك</label><input id="profileName" maxlength="20" autocomplete="nickname" placeholder="مثال: محمد" value="' + esc(draft.name) + '"></div>' +
+    '<div class="field"><label>صورتك</label><div class="row">' +
+    '<label class="file-btn" for="profilePhoto">📷 اختر صورة</label>' +
+    '<input class="hidden" id="profilePhoto" type="file" accept="image/*">' +
+    '<button type="button" id="removePhoto"' + (draft.avatarType === "photo" ? "" : " hidden") + '>إزالة الصورة</button></div>' +
+    '<small class="muted">أو اختر رمزًا يعبر عنك:</small><div class="emoji-grid" role="group" aria-label="اختر رمزًا">' +
+    PROFILE_EMOJIS.map(e => '<button type="button" class="emoji-choice' + (draft.avatar === e ? " selected" : "") + '" data-emoji="' + e + '" aria-label="رمز ' + e + '">' + e + '</button>').join("") + '</div></div>' +
+    '<div class="field"><label>لون صورتك</label><div class="color-grid" role="group" aria-label="اختر لونًا">' +
+    PROFILE_COLORS.map(c => '<button type="button" class="color-choice' + (draft.color === c ? " selected" : "") + '" data-color="' + c + '" style="background:' + c + '" aria-label="لون"></button>').join("") + '</div></div>' +
+    '</div></div>' +
+    '<div class="row profile-actions"><button class="primary big-btn" id="saveProfile" type="button">حفظ ومتابعة ←</button></div>' +
+    '<p class="muted center">يُحفظ ملفك تلقائيًا لتلعب به في كل مرة.</p></section>';
+  const refreshPreview = () => {
+    $("#profilePreview").querySelector(".avatar").outerHTML = avatarHtml(draft, "xl");
+    $("#profilePreviewName").textContent = draft.name || "اسمك هنا";
+    $("#removePhoto").hidden = draft.avatarType !== "photo";
+    app.querySelectorAll("[data-emoji]").forEach(b => b.classList.toggle("selected", draft.avatar === b.dataset.emoji));
+    app.querySelectorAll("[data-color]").forEach(b => b.classList.toggle("selected", draft.color === b.dataset.color));
+  };
+  $("#profileName").addEventListener("input", e => { touched = true; draft.name = cleanProfileName(e.target.value); refreshPreview(); });
+  $("#profileName").addEventListener("keydown", e => { if (e.key === "Enter") $("#saveProfile").click(); });
+  app.querySelectorAll("[data-emoji]").forEach(b => b.addEventListener("click", () => {
+    touched = true; draft.avatar = b.dataset.emoji; draft.avatarType = "emoji"; refreshPreview();
+  }));
+  app.querySelectorAll("[data-color]").forEach(b => b.addEventListener("click", () => {
+    touched = true; draft.color = b.dataset.color; refreshPreview();
+  }));
+  $("#removePhoto").addEventListener("click", () => {
+    touched = true; draft.avatar = "🐪"; draft.avatarType = "emoji"; refreshPreview();
   });
-  bindOnlinePanel();
-  $("#randomGame").addEventListener("click", () => renderSetup(GAMES[Math.floor(Math.random() * GAMES.length)].id));
-  app.querySelectorAll("[data-game]").forEach(b => b.addEventListener("click", () => renderSetup(b.dataset.game)));
+  $("#profilePhoto").addEventListener("change", async e => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    touched = true;
+    try {
+      draft.avatar = await photoToAvatar(file);
+      draft.avatarType = "photo";
+      refreshPreview();
+      toast("أصبحت صورتك جاهزة 📷");
+    } catch { toast("لم نستطع قراءة هذه الصورة، جرّب صورة أخرى"); }
+    e.target.value = "";
+  });
+  $("#saveProfile").addEventListener("click", () => {
+    draft.name = cleanProfileName($("#profileName").value);
+    if (draft.name.length < 2) { toast("اكتب اسمك أولًا"); $("#profileName").focus(); return; }
+    profile = normalizeProfile({ ...draft, updatedAt: Date.now() });
+    saveProfileLocal();
+    updateProfileChip();
+    syncProfile();
+    toast("تم حفظ ملفك يا " + profile.name + " ✅");
+    const go = pendingIntent;
+    pendingIntent = null;
+    if (go?.room) openRoom(go.room);
+    else if (go?.tournament) openTournament(go.tournament);
+    else if (go?.solo) renderSoloSetup(go.solo, go.seed || "");
+    else renderModes();
+  });
+  ensureDb().then(async () => {
+    const remote = await withTimeout(db.get("profiles/" + db.uid), 8000).catch(() => null);
+    if (!remote || touched || !$("#saveProfile")) return;
+    const clean = normalizeProfile(remote);
+    if (profileComplete(clean) && (clean.updatedAt > profile.updatedAt || !profileComplete(profile))) {
+      profile = clean;
+      saveProfileLocal();
+      updateProfileChip();
+      renderProfile();
+    }
+  }).catch(() => {});
+  window.scrollTo({ top: 0 });
+  if (!profileComplete(draft)) setTimeout(() => $("#profileName")?.focus(), 60);
+}
+async function photoToAvatar(file) {
+  if (!file.type.startsWith("image/")) throw new Error("not image");
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = reject;
+      el.src = url;
+    });
+    for (const [size, quality] of [[192, 0.72], [144, 0.62], [112, 0.55]]) {
+      const canvas = document.createElement("canvas");
+      canvas.width = size; canvas.height = size;
+      const ctx = canvas.getContext("2d");
+      const side = Math.min(img.naturalWidth, img.naturalHeight);
+      ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
+      const data = canvas.toDataURL("image/jpeg", quality);
+      if (data.length <= 48000) return data;
+    }
+    throw new Error("too large");
+  } finally { URL.revokeObjectURL(url); }
+}
+function renderModes() {
+  cleanupTimers(); cleanupRoomCtx(); cleanupTourCtx(); publicOff?.(); publicOff = null; state = null;
+  if (!profileComplete(profile)) return renderProfile();
+  history.replaceState(null, "", location.pathname);
+  const st = profile.stats;
+  app.innerHTML = '<section class="hero mode-hero"><div class="eyebrow">HJN · هجن</div>' +
+    '<div class="profile-summary">' + avatarHtml(profile, "lg") + '<div><b>أهلًا، ' + esc(profile.name) + '</b>' +
+    '<small>' + (st.games ? st.games + ' لعبة · ' + st.wins + ' فوز · ' + st.totalScore + ' نقطة' : 'ملفك جاهز، اختر كيف تلعب') + '</small></div>' +
+    '<button class="ghost" id="editProfile" type="button">تعديل الملف</button></div>' +
+    stepsHtml(2) + '<h1>كيف تريد أن تلعب؟</h1><p>اختر طريقة اللعب، ثم اضبط إعداداتها كما تحب.</p></section>' +
+    '<section class="mode-grid">' +
+    '<button class="mode-card" type="button" data-mode="room"><span class="mode-icon">👥</span><h2>غرفة</h2><p>العب مع أصدقائك في نفس الوقت، واختر عدة ألعاب للغرفة الواحدة.</p><b>إنشاء أو انضمام ←</b></button>' +
+    '<button class="mode-card" type="button" data-mode="tournament"><span class="mode-icon">🏆</span><h2>بطولة</h2><p>مواجهات إقصائية بين اللاعبين، والفائز يتأهل حتى النهائي.</p><b>إنشاء أو انضمام ←</b></button>' +
+    '<button class="mode-card" type="button" data-mode="solo"><span class="mode-icon">🎮</span><h2>فردي</h2><p>العب وحدك أو مع لاعبين على نفس الجهاز، وتحدَّ أصدقاءك برابط.</p><b>اختر ألعابك ←</b></button>' +
+    '</section>';
+  $("#editProfile").addEventListener("click", () => renderProfile());
+  app.querySelectorAll("[data-mode]").forEach(b => b.addEventListener("click", () => {
+    if (b.dataset.mode === "room") renderRoomSetup();
+    else if (b.dataset.mode === "tournament") renderTournamentSetup();
+    else renderSoloSetup();
+  }));
   window.scrollTo({ top: 0 });
 }
+function renderRoomSetup() {
+  cleanupTimers(); state = null;
+  if (!profileComplete(profile)) return renderProfile();
+  app.innerHTML = '<section class="panel online-panel">' + stepsHtml(3) +
+    '<button class="ghost" id="backModes" type="button">→ طريقة اللعب</button>' +
+    '<h2>👥 غرفة مع الأصدقاء</h2><p class="muted">أنشئ غرفة واختر عدة ألعاب، ثم شارك الرابط مع أصدقائك. أو انضم برمز غرفة.</p>' +
+    '<div class="online-cols"><div class="setup-box"><h3>إنشاء غرفة جديدة</h3>' +
+    '<div class="field"><label for="rname">اسم الغرفة</label><input id="rname" maxlength="30" value="غرفة ' + esc(profile.name) + '"></div>' +
+    '<div class="field"><label>اختر الألعاب</label>' + gamePickerHtml("r", store.get("hjn_room_games", [GAMES[0].id])) + '</div>' +
+    '<div class="row"><label>أسئلة لكل لعبة <select id="rrounds"><option>3</option><option>5</option><option selected>10</option><option>15</option><option>20</option></select></label>' +
+    '<label>أقصى لاعبين <input id="rmax" type="number" min="2" max="50" value="8" style="width:80px"></label>' +
+    '<label class="chip"><input type="checkbox" id="rpub" style="width:auto"> غرفة عامة</label></div>' +
+    '<div class="row" style="margin-top:12px"><button class="primary big-btn" id="createRoom" type="button">إنشاء الغرفة</button></div></div>' +
+    '<div class="setup-box"><h3>الانضمام إلى غرفة</h3>' +
+    '<div class="field"><label for="joinCode">رمز الغرفة</label><div class="row"><input id="joinCode" placeholder="مثال: AB12C" maxlength="6" style="text-transform:uppercase"><button id="joinRoom" type="button">انضمام</button></div></div>' +
+    '<h3>الغرف العامة الآن</h3><div id="pubRooms"><small class="muted">لحظة واحدة…</small></div></div></div></section>';
+  $("#backModes").addEventListener("click", renderModes);
+  bindRoomSetup();
+  window.scrollTo({ top: 0 });
+}
+function renderTournamentSetup() {
+  cleanupTimers(); state = null;
+  if (!profileComplete(profile)) return renderProfile();
+  app.innerHTML = '<section class="panel online-panel">' + stepsHtml(3) +
+    '<button class="ghost" id="backModes" type="button">→ طريقة اللعب</button>' +
+    '<h2>🏆 بطولة</h2><p class="muted">أنشئ بطولة وادعُ اللاعبين بالرابط، أو انضم إلى بطولة برمزها.</p>' +
+    '<div class="online-cols"><div class="setup-box"><h3>إنشاء بطولة جديدة</h3>' +
+    '<div class="field"><label for="tname">اسم البطولة</label><input id="tname" maxlength="30" value="بطولة ' + esc(profile.name) + '"></div>' +
+    '<div class="field"><label>اختر ألعاب البطولة</label>' + gamePickerHtml("t", store.get("hjn_tour_games", [GAMES[0].id])) + '</div>' +
+    '<div class="row"><label>أسئلة لكل لعبة <select id="trounds"><option>3</option><option selected>5</option><option>10</option></select></label>' +
+    '<label>أقصى لاعبين <select id="tmax"><option>4</option><option selected>8</option><option>16</option></select></label></div>' +
+    '<div class="row" style="margin-top:12px"><button class="primary big-btn" id="createTour" type="button">إنشاء البطولة</button></div></div>' +
+    '<div class="setup-box"><h3>الانضمام إلى بطولة</h3>' +
+    '<div class="field"><label for="tourCode">رمز البطولة</label><div class="row"><input id="tourCode" placeholder="مثال: AB12C" maxlength="6" style="text-transform:uppercase"><button id="joinTour" type="button">فتح البطولة</button></div></div>' +
+    '<p class="muted">كل مواجهة تفتح غرفة لعب بين لاعبين، والفائز يتأهل تلقائيًا حتى النهائي وإعلان البطل.</p></div></div></section>';
+  $("#backModes").addEventListener("click", renderModes);
+  bindTournamentSetup();
+  window.scrollTo({ top: 0 });
+}
+function renderHome() {
+  if (profileComplete(profile)) renderModes();
+  else renderProfile();
+}
 
-function renderSetup(gameId, presetSeed = "") {
-  cleanupTimers();
-  const g = gameById[gameId] || GAMES[0];
-  const names = store.get("hjn_players", ["اللاعب 1", "اللاعب 2", "اللاعب 3", "اللاعب 4"]);
-  app.innerHTML =
-    '<section class="panel"><button class="ghost" id="back" type="button">→ كل الألعاب</button>' +
-    '<h2>' + g.icon + ' ' + esc(g.title) + '</h2><p class="muted">' + esc(g.desc) + '</p>' +
-    '' +
-    '<div class="field"><label for="rounds">عدد الجولات</label><select id="rounds"><option>5</option><option selected>10</option><option>15</option><option>20</option></select></div>' +
-    '<div class="field"><label for="pcount">عدد اللاعبين على هذا الجهاز</label><select id="pcount"><option value="1">لاعب واحد</option><option value="2">لاعبان</option><option value="3">3 لاعبين</option><option value="4">4 لاعبين</option></select></div>' +
-    '<div class="field"><label>أسماء اللاعبين</label><div class="players" id="players">' +
-    names.map((n, i) => '<input data-player="' + i + '" maxlength="20" value="' + esc(n) + '" aria-label="اسم اللاعب ' + (i + 1) + '">').join("") + '</div></div>' +
-    '<div class="field"><label for="speed">سرعة الوقت</label><select id="speed"><option value="1.5">مريحة</option><option value="1" selected>عادية</option><option value="0.7">سريعة</option></select></div>' +
-    '<div class="row"><button class="primary" id="start" type="button">ابدأ اللعب</button>' +
-    '<button id="challenge" type="button">🔗 نسخ رابط تحدي بنفس الأسئلة</button></div>' +
-    '<p class="muted">في اللعب الجماعي يتناوب اللاعبون على الأسئلة على نفس الجهاز، وتظهر النتيجة النهائية للجميع.</p></section>';
-  $("#back").addEventListener("click", () => renderHome());
+function renderSoloSetup(gameIds = null, presetSeed = "") {
+  cleanupTimers(); state = null;
+  if (!profileComplete(profile)) return renderProfile({ solo: gameIds, seed: presetSeed });
+  const selected = Array.isArray(gameIds) && gameIds.length ? gameIds.filter(id => gameById[id])
+    : typeof gameIds === "string" && gameById[gameIds] ? [gameIds]
+    : store.get("hjn_solo_games", [GAMES[0].id]);
+  const names = store.get("hjn_players", ["اللاعب 2", "اللاعب 3", "اللاعب 4"]);
+  app.innerHTML = '<section class="panel online-panel">' + stepsHtml(3) +
+    '<button class="ghost" id="backModes" type="button">→ طريقة اللعب</button>' +
+    '<h2>🎮 لعب فردي</h2><p class="muted">اختر لعبة أو عدة ألعاب تُلعب بالترتيب، واضبط عدد الأسئلة واللاعبين على هذا الجهاز.</p>' +
+    '<div class="field"><label>اختر الألعاب</label>' + gamePickerHtml("s", selected.length ? selected : [GAMES[0].id]) + '</div>' +
+    '<div class="row"><label>أسئلة لكل لعبة <select id="srounds"><option>3</option><option>5</option><option selected>10</option><option>15</option><option>20</option></select></label>' +
+    '<label>اللاعبون على هذا الجهاز <select id="pcount"><option value="1">أنا فقط</option><option value="2">لاعبان</option><option value="3">3 لاعبين</option><option value="4">4 لاعبين</option></select></label>' +
+    '<label>سرعة الوقت <select id="speed"><option value="1.5">مريحة</option><option value="1" selected>عادية</option><option value="0.7">سريعة</option></select></label>' +
+    '<button id="randomGame" type="button">🎲 اختر لي لعبة</button></div>' +
+    '<div class="field" id="extraPlayers" hidden><label>أسماء اللاعبين الآخرين</label><div class="players">' +
+    names.map((n, i) => '<input data-player="' + i + '" maxlength="20" value="' + esc(n) + '" aria-label="اسم اللاعب ' + (i + 2) + '">').join("") + '</div></div>' +
+    '<p class="muted">أنت اللاعب الأول: ' + playerLabel(profile) + '</p>' +
+    '<div class="row"><button class="primary big-btn" id="start" type="button">ابدأ اللعب</button>' +
+    '<button id="challenge" type="button">🔗 نسخ رابط تحدي بنفس الأسئلة</button></div></section>';
+  $("#backModes").addEventListener("click", renderModes);
+  $("#srounds").value = String(store.get("hjn_solo_rounds", 10));
+  bindGamePicker("s", "srounds", (ids, per) => { store.set("hjn_solo_games", ids); store.set("hjn_solo_rounds", per); });
+  $("#pcount").addEventListener("change", e => { $("#extraPlayers").hidden = e.target.value === "1"; });
+  $("#randomGame").addEventListener("click", () => renderSoloSetup([GAMES[Math.floor(Math.random() * GAMES.length)].id]));
   const seed = presetSeed || Math.random().toString(36).slice(2, 9);
   $("#challenge").addEventListener("click", async () => {
-    const url = location.origin + location.pathname + "?game=" + g.id + "&seed=" + encodeURIComponent(seed);
+    const ids = pickedGameIds("s");
+    const url = location.origin + location.pathname + "?games=" + ids.join(",") + "&seed=" + encodeURIComponent(seed);
     try { await navigator.clipboard.writeText(url); toast("تم نسخ رابط التحدي"); }
     catch { prompt("انسخ رابط التحدي:", url); }
   });
   $("#start").addEventListener("click", () => {
+    const ids = pickedGameIds("s");
+    if (!ids.length) return toast("اختر لعبة واحدة على الأقل");
     const count = Number($("#pcount").value);
-    const playerNames = [...app.querySelectorAll("[data-player]")].map((el, i) => el.value.trim() || "اللاعب " + (i + 1));
-    store.set("hjn_players", playerNames);
-    startGame(g.id, {
-      rounds: Number($("#rounds").value),
-      players: playerNames.slice(0, count),
-      speed: Number($("#speed").value),
-      seed
+    const extraNames = [...app.querySelectorAll("[data-player]")].map((el, i) => el.value.trim() || "اللاعب " + (i + 2));
+    store.set("hjn_players", extraNames);
+    const players = [{ name: profile.name, avatar: profile.avatar, color: profile.color },
+      ...extraNames.slice(0, count - 1).map((name, i) => ({ name, avatar: PROFILE_EMOJIS[(i + 1) % PROFILE_EMOJIS.length], color: PROFILE_COLORS[(i + 1) % PROFILE_COLORS.length] }))];
+    startGame(ids[0], {
+      playlist: ids.map(gameId => ({ gameId, rounds: Number($("#srounds").value) })),
+      rounds: ids.length * Number($("#srounds").value),
+      players, speed: Number($("#speed").value), seed
     });
   });
   window.scrollTo({ top: 0 });
 }
+function renderSetup(gameId, presetSeed = "") { renderSoloSetup(gameId, presetSeed); }
 
 function playlistFor(gameId, opts = {}) {
   const per = opts.roundsPerGame || opts.rounds || 10;
@@ -374,7 +582,7 @@ function startGame(gameId, opts) {
   state = {
     game: null, rng: null, deck: [], round: 0, rounds: playlist[0].rounds, speed: opts.speed || 1, seed: opts.seed,
     playlist, segment: 0, globalRound: 0, totalRounds: playlistTotal(playlist),
-    players: opts.players.map(name => ({ name, score: opts.scores?.[name] || 0, correct: 0, streak: 0 })),
+    players: opts.players.map(pl => { const o = pl && typeof pl === 'object' ? pl : { name: pl }; return { name: o.name || 'لاعب', avatar: o.avatar || '', color: o.color || '', score: opts.scores?.[o.name] || 0, correct: 0, streak: 0 }; }), statsRecorded: false,
     current: null, deadline: 0, duration: 0, answered: true, usedWords: new Set(), bid: 0,
     online: opts.online || null, meIndex: opts.meIndex || 0, blocked: new Set(opts.blocked || []), sessionSeen: new Set()
   };
@@ -388,7 +596,7 @@ function hudHtml() {
   const p = currentPlayer();
   return '<div class="hud">' + (state.playlist.length > 1 ? '<span class="pill">اللعبة <b>' + (state.segment + 1) + ' / ' + state.playlist.length + '</b></span>' : '') +
     '<span class="pill">السؤال <b>' + (state.round + 1) + ' / ' + state.rounds + '</b></span>' +
-    '<span class="pill">الدور: <b>' + esc(p.name) + '</b></span>' +
+    '<span class="pill">الدور: ' + playerLabel(p) + '</span>' +
     '<span class="pill">النقاط: <b>' + p.score + '</b></span>' +
     '<span class="pill">الوقت: <b id="timerText">–</b></span></div>' +
     '<div class="timerwrap"><div class="timerbar" id="timerBar"></div></div>';
@@ -708,7 +916,7 @@ function finish(ok, given, btn = null, customPts = null) {
   });
   const fb = $("#feedback");
   if (fb) {
-    fb.innerHTML = '<div class="feedback ' + (ok ? "ok" : "bad") + '"><b>' + (ok ? "✅ أحسنت، " + esc(p.name) + "!" : "❌ ليست الإجابة الصحيحة، " + esc(p.name)) + '</b>' +
+    fb.innerHTML = '<div class="feedback ' + (ok ? "ok" : "bad") + '"><b>' + playerLabel(p) + ' ' + (ok ? "✅ أحسنت!" : "❌ ليست الإجابة الصحيحة") + '</b>' +
       '<br>إجابتك: ' + esc(given) + '<br>' + esc(q.explain || ("الإجابة الصحيحة: " + q.answer)) +
       '<br>' + (pts >= 0 ? "+" : "") + pts + ' نقطة · مجموعك الآن ' + p.score + '</div>' +
       (state.online ? '<p class="sub" id="waitOthers">أُرسلت إجابتك. بانتظار بقية اللاعبين…</p>' : '<button class="primary" id="nextBtn" type="button">' + (isLastQuestion() ? "عرض النتيجة" : state.round + 1 >= state.rounds ? "اللعبة التالية" : "السؤال التالي") + '</button>');
@@ -722,6 +930,11 @@ function renderResult() {
   cleanupTimers();
   if (state?.online) return renderOnlineResult();
   const sorted = [...state.players].sort((a, b) => b.score - a.score);
+  if (!state.statsRecorded) {
+    state.statsRecorded = true;
+    const me = state.players[0];
+    recordStats({ games: 1, wins: sorted[0] === me ? 1 : 0, totalScore: me.score, bestScore: me.score, correct: me.correct });
+  }
   const best = store.get("hjn_best", {});
   const top = sorted[0].score;
   if (!best[state.game.id] || top > best[state.game.id]) { best[state.game.id] = top; store.set("hjn_best", best); }
@@ -731,14 +944,14 @@ function renderResult() {
     '<h2>' + esc(titles) + '</h2>' +
     '<p class="muted">' + (state.players.length > 1 ? "الفائز: <b>" + esc(sorted[0].name) + "</b> بـ" + top + " نقطة." : "نتيجتك: <b>" + top + "</b> نقطة، وأجبت صحيحًا عن " + sorted[0].correct + " من " + state.totalRounds + ".") + '</p>' +
     '<div class="scoreboard">' + sorted.map((p, i) =>
-      '<div class="scorerow' + (i === 0 ? " winner" : "") + '"><span>' + (i + 1) + '. ' + esc(p.name) + '</span><b>' + p.score + ' نقطة · ' + p.correct + ' صحيحة</b></div>').join("") + '</div>' +
+      '<div class="scorerow' + (i === 0 ? " winner" : "") + '"><span>' + (i + 1) + '. ' + playerLabel(p) + '</span><b>' + p.score + ' نقطة · ' + p.correct + ' صحيحة</b></div>').join("") + '</div>' +
     '<div class="row"><button class="primary" id="again" type="button">العب مجددًا</button>' +
     '<button id="shareResult" type="button">🔗 نسخ تحدي بنفس الأسئلة</button>' +
-    '<button id="homeBtn" type="button">كل الألعاب</button></div></section>';
-  $("#again").addEventListener("click", () => renderSetup(gameId));
+    '<button id="homeBtn" type="button">طريقة اللعب</button></div></section>';
+  $("#again").addEventListener("click", () => renderSoloSetup(state.playlist.map(x => x.gameId)));
   $("#homeBtn").addEventListener("click", () => renderHome());
   $("#shareResult").addEventListener("click", async () => {
-    const url = location.origin + location.pathname + "?game=" + gameId + "&seed=" + encodeURIComponent(seed);
+    const url = location.origin + location.pathname + "?games=" + state.playlist.map(x => x.gameId).join(",") + "&seed=" + encodeURIComponent(seed);
     const text = "تحديتك في " + titles + " على HJN هجن. نتيجتي " + top + " نقطة، العب نفس الأسئلة: " + url;
     try { await navigator.clipboard.writeText(text); toast("تم نسخ التحدي"); }
     catch { prompt("انسخ التحدي:", text); }
@@ -766,7 +979,7 @@ let db = null;
 let roomCtx = null;
 let tourCtx = null;
 let publicOff = null;
-function profileName() { return store.get("hjn_profile_name", "") || "لاعب"; }
+function profileName() { return profile.name || "لاعب"; }
 async function ensureDb() {
   if (!db) db = await withTimeout(getDb(), 12000, "حاول مرة أخرى");
   return db;
@@ -819,35 +1032,11 @@ function bindGamePicker(prefix, roundsId, onChange) {
   });
   update();
 }
-function onlinePanelHtml() {
-  return '<section class="panel online-panel"><div class="eyebrow">الغرف والبطولات</div>' +
-    '<h2>العب مع أصدقائك</h2><p class="muted">أنشئ غرفة واختر عدة ألعاب، ثم شارك الرابط مع أصدقائك.</p>' +
-    '<div class="field"><label for="pname">اسمك</label><input id="pname" maxlength="20" value="' + esc(profileName()) + '"></div>' +
-    '<div class="online-cols"><div><h3>إنشاء غرفة</h3>' +
-    '<div class="field"><label>اسم الغرفة</label><input id="rname" maxlength="30" value="غرفة ' + esc(profileName()) + '"></div>' +
-    '<div class="field"><label>اختر الألعاب</label>' + gamePickerHtml("r", store.get("hjn_room_games", [GAMES[0].id])) + '</div>' +
-    '<div class="row"><label>أسئلة لكل لعبة <select id="rrounds"><option>3</option><option>5</option><option selected>10</option><option>15</option><option>20</option></select></label>' +
-    '<label>أقصى لاعبين <input id="rmax" type="number" min="2" max="50" value="8" style="width:80px"></label>' +
-    '<label class="chip"><input type="checkbox" id="rpub" style="width:auto"> غرفة عامة</label></div>' +
-    '<div class="row" style="margin-top:10px"><button class="primary" id="createRoom" type="button">إنشاء الغرفة</button></div></div>' +
-    '<div><h3>الانضمام إلى غرفة</h3><div class="row"><input id="joinCode" placeholder="رمز الغرفة" maxlength="6" style="text-transform:uppercase"><button id="joinRoom" type="button">انضمام</button></div>' +
-    '<h3>البطولات</h3><div class="field"><label>اسم البطولة</label><input id="tname" maxlength="30" value="بطولة هجن"></div>' +
-    '<div class="field"><label>اختر ألعاب البطولة</label>' + gamePickerHtml("t", store.get("hjn_tour_games", [GAMES[0].id])) + '</div>' +
-    '<div class="row"><label>أسئلة لكل لعبة <select id="trounds"><option>3</option><option selected>5</option><option>10</option></select></label>' +
-    '<label>أقصى لاعبين <select id="tmax"><option>4</option><option selected>8</option><option>16</option></select></label>' +
-    '<button class="primary" id="createTour" type="button">إنشاء بطولة</button></div>' +
-    '<div class="row" style="margin-top:10px"><input id="tourCode" placeholder="رمز البطولة" maxlength="6" style="text-transform:uppercase"><button id="joinTour" type="button">فتح بطولة</button></div></div></div>' +
-    '<h3>الغرف العامة الآن</h3><div id="pubRooms"><small class="muted">لحظة واحدة…</small></div></section>';
-}
-function bindOnlinePanel() {
-  const saveName = () => { const v = $("#pname").value.trim() || "لاعب"; store.set("hjn_profile_name", v); return v; };
-  $("#pname").addEventListener("change", saveName);
+function bindRoomSetup() {
   $("#rrounds").value = String(store.get("hjn_room_rounds", 10));
-  $("#trounds").value = String(store.get("hjn_tour_rounds", 5));
   bindGamePicker("r", "rrounds", (ids, per) => { store.set("hjn_room_games", ids); store.set("hjn_room_rounds", per); });
-  bindGamePicker("t", "trounds", (ids, per) => { store.set("hjn_tour_games", ids); store.set("hjn_tour_rounds", per); });
   $("#createRoom").addEventListener("click", busy($("#createRoom"), async () => {
-    saveName(); await ensureDb();
+    await ensureDb(); syncProfile();
     let code; do code = rid(5); while (await withTimeout(db.get("rooms/" + code), 8000));
     const gameIds = pickedGameIds("r");
     if (!gameIds.length) return toast("اختر لعبة واحدة على الأقل");
@@ -861,15 +1050,23 @@ function bindOnlinePanel() {
     openRoom(code);
   }));
   $("#joinRoom").addEventListener("click", busy($("#joinRoom"), async () => {
-    saveName(); const code = cleanCode($("#joinCode").value);
+    const code = cleanCode($("#joinCode").value);
     if (!code) return toast("أدخل رمز الغرفة");
     await ensureDb();
     const room = await withTimeout(db.get("rooms/" + code), 8000);
     if (!room) return toast("لا توجد غرفة بهذا الرمز");
     openRoom(code);
   }));
+  $("#joinCode").addEventListener("keydown", e => { if (e.key === "Enter") $("#joinRoom").click(); });
+  ensureDb().then(watchPublic).catch(() => {
+    const el = $("#pubRooms"); if (el) el.innerHTML = '<small class="muted">لا توجد غرف عامة الآن.</small>';
+  });
+}
+function bindTournamentSetup() {
+  $("#trounds").value = String(store.get("hjn_tour_rounds", 5));
+  bindGamePicker("t", "trounds", (ids, per) => { store.set("hjn_tour_games", ids); store.set("hjn_tour_rounds", per); });
   $("#createTour").addEventListener("click", busy($("#createTour"), async () => {
-    saveName(); await ensureDb();
+    await ensureDb(); syncProfile();
     let code; do code = rid(5); while (await withTimeout(db.get("tournaments/" + code), 8000));
     const gameIds = pickedGameIds("t");
     if (!gameIds.length) return toast("اختر لعبة واحدة على الأقل");
@@ -880,22 +1077,21 @@ function bindOnlinePanel() {
     openTournament(code);
   }));
   $("#joinTour").addEventListener("click", busy($("#joinTour"), async () => {
-    saveName(); const code = cleanCode($("#tourCode").value);
+    const code = cleanCode($("#tourCode").value);
     if (!code) return toast("أدخل رمز البطولة");
     await ensureDb();
     const t = await withTimeout(db.get("tournaments/" + code), 8000);
     if (!t) return toast("لا توجد بطولة بهذا الرمز");
     openTournament(code);
   }));
-  ensureDb().then(watchPublic).catch(() => {
-    const el = $("#pubRooms"); if (el) el.innerHTML = '<small class="muted">لا توجد غرف عامة الآن.</small>';
-  });
+  $("#tourCode").addEventListener("keydown", e => { if (e.key === "Enter") $("#joinTour").click(); });
 }
 function playerRecord(host = false) {
-  return { name: profileName(), online: true, ready: host, score: 0, correct: 0, joinedAt: Date.now(), lastSeen: Date.now() };
+  return { name: profileName(), avatar: profile.avatar, color: profile.color, online: true, ready: host, score: 0, correct: 0, joinedAt: Date.now(), lastSeen: Date.now() };
 }
 function publicRecord(code, room) {
-  return { name: room.name, hostName: room.players?.[room.hostId]?.name || "", count: Object.keys(room.players || {}).length,
+  const host = room.players?.[room.hostId] || {};
+  return { name: room.name, hostName: host.name || "", hostAvatar: host.avatar || "", hostColor: host.color || "", count: Object.keys(room.players || {}).length,
     max: room.maxPlayers, gameId: room.gameId, gameIds: roomPlaylist(room).map(x => x.gameId), ts: Date.now() };
 }
 function watchPublic() {
@@ -904,7 +1100,7 @@ function watchPublic() {
     const el = $("#pubRooms"); if (!el) return;
     const list = Object.entries(v || {}).filter(([, r]) => Date.now() - (r.ts || 0) < 120000 && r.count < r.max);
     el.innerHTML = list.length ? list.map(([c, r]) =>
-      '<div class="scorerow"><span><b>' + esc(r.name) + "</b> (" + esc(c) + ")<br><small>المضيف: " + esc(r.hostName) + " · " +
+      '<div class="scorerow"><span><b>' + esc(r.name) + "</b> (" + esc(c) + ")<br><small>المضيف: " + playerLabel({ name: r.hostName, avatar: r.hostAvatar, color: r.hostColor }) + " · " +
       esc((Array.isArray(r.gameIds) ? r.gameIds.length : Object.keys(r.gameIds || {}).length) > 1 ? ((Array.isArray(r.gameIds) ? r.gameIds.length : Object.keys(r.gameIds || {}).length) + " ألعاب") : (gameById[r.gameId]?.title || "")) + " · " + r.count + "/" + r.max + '</small></span><button type="button" data-pj="' + esc(c) + '">انضمام</button></div>').join("")
       : '<small class="muted">لا توجد غرف عامة الآن. أنشئ واحدة وفعّل «غرفة عامة».</small>';
     el.querySelectorAll("[data-pj]").forEach(b => b.addEventListener("click", () => openRoom(b.dataset.pj)));
@@ -921,7 +1117,8 @@ function cleanupTourCtx() {
   tourCtx = null;
 }
 async function openRoom(code) {
-  cleanupTimers(); cleanupTourCtx();
+  cleanupTimers(); cleanupTourCtx(); publicOff?.(); publicOff = null;
+  if (!profileComplete(profile)) return renderProfile({ room: code });
   app.innerHTML = '<section class="panel"><h2>لحظة واحدة…</h2><p class="muted">نجهز غرفتك.</p></section>';
   try {
     await ensureDb();
@@ -936,6 +1133,8 @@ async function openRoom(code) {
     } else {
       await db.update({ ["rooms/" + code + "/players/" + db.uid + "/online"]: true,
         ["rooms/" + code + "/players/" + db.uid + "/name"]: profileName(),
+        ["rooms/" + code + "/players/" + db.uid + "/avatar"]: profile.avatar,
+        ["rooms/" + code + "/players/" + db.uid + "/color"]: profile.color,
         ["rooms/" + code + "/players/" + db.uid + "/lastSeen"]: Date.now() }).catch(() => {});
     }
     await db.onDisconnect("rooms/" + code + "/players/" + db.uid + "/online", false).catch(() => {});
@@ -952,7 +1151,7 @@ async function openRoom(code) {
   }
 }
 function roomSignature(room) {
-  const p = Object.entries(room.players || {}).map(([u, x]) => [u, x.name, x.ready, x.online, x.score, x.correct, x.finishedAt || 0].join(":")).join(",");
+  const p = Object.entries(room.players || {}).map(([u, x]) => [u, x.name, x.color || "", String(x.avatar || "").length, x.ready, x.online, x.score, x.correct, x.finishedAt || 0].join(":")).join(",");
   return [room.status, room.hostId, roomPlaylist(room).map(x => x.gameId).join(","), room.roundsPerGame || room.rounds, room.maxPlayers, room.name, room.play?.seed || "", p].join("|");
 }
 function onRoomUpdate(room) {
@@ -996,7 +1195,7 @@ function renderLobby(room) {
     '<button id="copyRoom" type="button">🔗 نسخ رابط الدعوة</button>' +
     '<span class="pill">الجاهزون: <b>' + readyCount + "/" + players.length + "</b></span></div>" +
     '<div class="scoreboard">' + players.map(([u, p]) =>
-      '<div class="scorerow"><span>' + (p.online ? "🟢" : "⚪") + " " + esc(p.name) + (u === room.hostId ? " 👑 المضيف" : "") + (u === db.uid ? " (أنت)" : "") +
+      '<div class="scorerow"><span>' + (p.online ? "🟢" : "⚪") + " " + playerLabel(p) + (u === room.hostId ? " 👑 المضيف" : "") + (u === db.uid ? " (أنت)" : "") +
       "</span><b>" + (p.ready ? "جاهز ✅" : "ينتظر…") + (isHost && u !== db.uid ? ' <button type="button" data-kick="' + esc(u) + '">إزالة</button>' : "") + "</b></div>").join("") + "</div>" +
     (isHost ? '<div class="field"><label>اختر الألعاب</label>' + gamePickerHtml("host", playlist.map(x => x.gameId)) + "</div>" +
       '<div class="row"><label>أسئلة لكل لعبة <select id="hostRounds">' + [3, 5, 10, 15, 20].map(n => '<option' + (n === playlist[0].rounds ? " selected" : "") + ">" + n + "</option>").join("") + "</select></label>" +
@@ -1063,7 +1262,7 @@ function startOnlineGame(room) {
   const entries = Object.entries(room.players || {}).sort((a, b) => (a[1].joinedAt || 0) - (b[1].joinedAt || 0));
   const meIndex = Math.max(0, entries.findIndex(([u]) => u === db.uid));
   const playlist = playlistFor(play.gameId, { gameIds: play.gameIds, roundsPerGame: play.roundsPerGame || play.rounds });
-  startGame(play.gameId, { playlist, rounds: playlistTotal(playlist), players: entries.map(([, p]) => p.name), speed: 1, seed: play.seed,
+  startGame(play.gameId, { playlist, rounds: playlistTotal(playlist), players: entries.map(([, p]) => ({ name: p.name, avatar: p.avatar, color: p.color })), speed: 1, seed: play.seed,
     online: { code: roomCtx.code, uids: entries.map(([u]) => u), tournamentId: room.tournamentId || null, matchId: room.matchId || null },
     meIndex, blocked: Array.isArray(play.blocked) ? play.blocked : Object.values(play.blocked || {}) });
 }
@@ -1108,6 +1307,7 @@ function renderOnlineResult() {
   const gameTitle = playlistTitles(state.playlist), seed = state.seed;
   if (!state.online.resultWritten) {
     state.online.resultWritten = true;
+    recordStats({ games: 1, totalScore: me.score, bestScore: me.score, correct: me.correct });
     db.update({ ["rooms/" + code + "/players/" + db.uid + "/score"]: me.score,
       ["rooms/" + code + "/players/" + db.uid + "/correct"]: me.correct,
       ["rooms/" + code + "/players/" + db.uid + "/finishedAt"]: Date.now() }).catch(() => {});
@@ -1119,11 +1319,15 @@ function renderOnlineResult() {
     if (allDone && room.hostId === db.uid && room.status !== "finished") {
       db.set("rooms/" + code + "/status", "finished").catch(() => {});
     }
+    if (allDone && players[0][0] === db.uid && state?.online && !state.online.winRecorded) {
+      state.online.winRecorded = true;
+      recordStats({ wins: 1 });
+    }
     if (allDone && room.tournamentId) proposeTournamentResult(room).catch(() => {});
     app.innerHTML = '<section class="panel"><div class="eyebrow">نتيجة الغرفة</div><h2>' + esc(gameTitle) + "</h2>" +
       '<p class="muted">' + (allDone ? "الفائز: <b>" + esc(players[0][1].name) + "</b> بـ" + (players[0][1].score || 0) + " نقطة." : "بانتظار انتهاء بقية اللاعبين… تتحدث النتيجة مباشرة.") + "</p>" +
       '<div class="scoreboard">' + players.map(([u, p], i) =>
-        '<div class="scorerow' + (i === 0 && allDone ? " winner" : "") + '"><span>' + (i + 1) + ". " + esc(p.name) + (u === db.uid ? " (أنت)" : "") +
+        '<div class="scorerow' + (i === 0 && allDone ? " winner" : "") + '"><span>' + (i + 1) + ". " + playerLabel(p) + (u === db.uid ? " (أنت)" : "") +
         "</span><b>" + (p.score || 0) + " نقطة · " + (p.correct || 0) + " صحيحة" + (p.finishedAt ? "" : " · يلعب…") + "</b></div>").join("") + "</div>" +
       '<div class="row">' + (room.hostId === db.uid ? '<button class="primary" id="rematch" type="button">جولة جديدة في نفس الغرفة</button>' : "") +
       (room.tournamentId ? '<button id="backTour" type="button">العودة إلى البطولة</button>' : "") +
@@ -1157,8 +1361,8 @@ async function leaveRoom(quitGame) {
       const others = Object.entries(fresh?.players || {}).filter(([u]) => u !== db.uid)
         .sort((a, b) => (a[1].joinedAt || 0) - (b[1].joinedAt || 0));
       if (!others.length) {
-        await db.remove("rooms/" + code).catch(() => {});
         await db.remove("publicRooms/" + code).catch(() => {});
+        await db.remove("rooms/" + code).catch(() => {});
       } else {
         const updates = { ["rooms/" + code + "/players/" + db.uid]: null };
         if (fresh.hostId === db.uid) updates["rooms/" + code + "/hostId"] = others[0][0];
@@ -1169,7 +1373,8 @@ async function leaveRoom(quitGame) {
   renderHome();
 }
 async function openTournament(code) {
-  cleanupTimers(); cleanupRoomCtx();
+  cleanupTimers(); cleanupRoomCtx(); publicOff?.(); publicOff = null;
+  if (!profileComplete(profile)) return renderProfile({ tournament: code });
   app.innerHTML = '<section class="panel"><h2>لحظة واحدة…</h2><p class="muted">نجهز بطولتك.</p></section>';
   try {
     await ensureDb();
@@ -1182,6 +1387,8 @@ async function openTournament(code) {
     } else {
       await db.update({ ["tournaments/" + code + "/players/" + db.uid + "/online"]: true,
         ["tournaments/" + code + "/players/" + db.uid + "/name"]: profileName(),
+        ["tournaments/" + code + "/players/" + db.uid + "/avatar"]: profile.avatar,
+        ["tournaments/" + code + "/players/" + db.uid + "/color"]: profile.color,
         ["tournaments/" + code + "/players/" + db.uid + "/lastSeen"]: Date.now() }).catch(() => {});
     }
     await db.onDisconnect("tournaments/" + code + "/players/" + db.uid + "/online", false).catch(() => {});
@@ -1195,7 +1402,7 @@ async function openTournament(code) {
       if (!tourCtx) return;
       if (!v) { toast("أُغلقت البطولة"); cleanupTourCtx(); return renderHome(); }
       tourCtx.t = v;
-      const sig = JSON.stringify([v.status, v.hostId, v.champion || "", Object.entries(v.players || {}).map(([u, p]) => u + p.name + p.ready + p.online),
+      const sig = JSON.stringify([v.status, v.hostId, v.champion || "", Object.entries(v.players || {}).map(([u, p]) => u + p.name + (p.color || "") + String(p.avatar || "").length + p.ready + p.online),
         Object.entries(v.matches || {}).map(([m, x]) => m + (x.p1 || "") + (x.p2 || "") + (x.winner || "") + (x.roomCode || "") + x.status)]);
       if (sig === tourCtx.sig) return;
       tourCtx.sig = sig;
@@ -1203,7 +1410,7 @@ async function openTournament(code) {
     });
   } catch { toast("لم نجد هذه البطولة، تأكد من الرمز"); renderHome(); }
 }
-function tourPlayerName(t, uid) { return uid ? esc(t.players?.[uid]?.name || "لاعب") : "بانتظار الفائز"; }
+function tourPlayerName(t, uid) { return uid ? playerLabel(t.players?.[uid] || { name: "لاعب" }) : "بانتظار الفائز"; }
 function renderTournament(t) {
   const code = tourCtx.code, isHost = t.hostId === db.uid;
   const players = Object.entries(t.players || {}).sort((a, b) => (a[1].joinedAt || 0) - (b[1].joinedAt || 0));
@@ -1221,12 +1428,16 @@ function renderTournament(t) {
             : m.winner ? "انتهت ✅" : m.p1 && m.p2 ? "جارية…" : "بانتظار") + "</b></div>";
       }).join("") + "</div>";
   }
+  if (t.champion === db.uid && !store.get("hjn_tour_win_" + code, false)) {
+    store.set("hjn_tour_win_" + code, true);
+    recordStats({ wins: 1 });
+  }
   app.innerHTML = '<section class="panel"><div class="eyebrow">بطولة</div><h2>🏆 ' + esc(t.name) + "</h2>" +
     '<div class="row"><span class="pill">الرمز: <b dir="ltr">' + esc(code) + '</b></span><button id="copyTour" type="button">🔗 نسخ رابط البطولة</button>' +
     '<span class="pill">الألعاب: <b>' + esc(playlistTitles(roomPlaylist(t))) + '</b></span><span class="pill">اللاعبون: <b>' + players.length + "/" + t.maxPlayers + "</b></span></div>" +
     (t.champion ? '<div class="feedback ok"><b>🏆 بطل البطولة: ' + tourPlayerName(t, t.champion) + "</b></div>" : "") +
     '<div class="scoreboard">' + players.map(([u, p]) =>
-      '<div class="scorerow"><span>' + (p.online ? "🟢" : "⚪") + " " + esc(p.name) + (u === t.hostId ? " 👑 المضيف" : "") + (u === db.uid ? " (أنت)" : "") +
+      '<div class="scorerow"><span>' + (p.online ? "🟢" : "⚪") + " " + playerLabel(p) + (u === t.hostId ? " 👑 المضيف" : "") + (u === db.uid ? " (أنت)" : "") +
       "</span><b>" + (p.ready ? "جاهز ✅" : "ينتظر…") + "</b></div>").join("") + "</div>" +
     bracket +
     '<div class="row" style="margin-top:14px">' +
@@ -1335,10 +1546,11 @@ async function proposeTournamentResult(room) {
 }
 
 const params = new URLSearchParams(location.search);
-const startGameId = params.get("game"), startSeed = params.get("seed") || "";
+const startGames = (params.get("games") || params.get("game") || "").split(",").map(x => x.trim()).filter(id => gameById[id]);
+const startSeed = params.get("seed") || "";
 const roomParam = cleanCode(params.get("room")), tourParam = cleanCode(params.get("tournament") || params.get("t"));
-if (roomParam) openRoom(roomParam);
-else if (tourParam) openTournament(tourParam);
-else if (startGameId && gameById[startGameId]) renderSetup(startGameId, startSeed);
-else renderHome();
+if (roomParam) renderProfile({ room: roomParam });
+else if (tourParam) renderProfile({ tournament: tourParam });
+else if (startGames.length) renderProfile({ solo: startGames, seed: startSeed });
+else renderProfile();
 export { GAMES, gameById, totalData };

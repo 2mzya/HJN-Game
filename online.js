@@ -119,3 +119,26 @@ export function getDb() {
   return dbPromise;
 }
 export function resetDb() { dbPromise = null; }
+export const PROFILE_EMOJIS = ["🐪","🦅","🦁","🐎","⭐","🌙","🔥","💎","👑","🎯","🚀","🌴"];
+export const PROFILE_COLORS = ["#e0aa4e","#43c98a","#5aa9e6","#ef6b6b","#b388ff","#ff9f68","#4dd0c4","#f48fb1"];
+export function cleanProfileName(v) { return String(v || "").replace(/\s+/g, " ").trim().slice(0, 20); }
+export function validAvatar(v) {
+  if (typeof v !== "string" || !v || v.length > 50000) return false;
+  if (/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v)) return true;
+  return PROFILE_EMOJIS.includes(v);
+}
+export function normalizeProfile(raw, legacyName = "") {
+  const p = raw && typeof raw === "object" ? raw : {};
+  const stats = p.stats && typeof p.stats === "object" ? p.stats : {};
+  const num = v => Math.max(0, Math.floor(Number(v) || 0));
+  return {
+    name: cleanProfileName(p.name || legacyName),
+    avatar: validAvatar(p.avatar) ? p.avatar : "🐪",
+    avatarType: typeof p.avatar === "string" && p.avatar.startsWith("data:image/") ? "photo" : "emoji",
+    color: PROFILE_COLORS.includes(p.color) ? p.color : PROFILE_COLORS[0],
+    createdAt: num(p.createdAt) || Date.now(),
+    updatedAt: num(p.updatedAt),
+    stats: { games: num(stats.games), wins: num(stats.wins), totalScore: num(stats.totalScore), bestScore: num(stats.bestScore), correct: num(stats.correct) }
+  };
+}
+export function profileComplete(p) { return cleanProfileName(p?.name).length >= 2; }
