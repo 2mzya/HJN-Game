@@ -47,9 +47,38 @@ label{display:block;margin-top:6px}label.chip{display:inline-block}
 details summary{cursor:pointer}h4{margin:12px 0 4px}
 
 textarea{width:100%;padding:11px 16px;margin:4px 0 12px;font:inherit;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:14px}
-#pv img,#pv .av{width:84px;height:84px;font-size:34px}
 section{overflow-x:auto}
 @media(max-width:640px){main{padding:16px 10px}section,dialog,details{padding:16px;border-radius:18px}.hero h1{font-size:34px}.big{font-size:42px}.q{font-size:19px;padding:14px}.choices.four{grid-template-columns:1fr 1fr}.choices button{min-height:56px;font-size:16px;padding:8px}.gpick{grid-template-columns:1fr 1fr}header{padding:8px 12px}.logo{font-size:28px}button{min-height:44px}}
 @media(max-width:400px){.gpick{grid-template-columns:1fr}.choices.two{grid-template-columns:1fr}}
 
 .chip.on{font-weight:800;color:var(--main)}
+
+main{max-width:1060px}
+header{padding:8px max(16px,calc(50% - 530px))}
+.steps{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:0 0 14px}
+.steps .chip{background:var(--soft);color:var(--muted);border-radius:999px;padding:4px 14px;margin:0;font-size:14px}
+.steps .chip.on{background:var(--main);color:var(--on)}
+.narrow{max-width:640px;margin-inline:auto}
+.profilebox{max-width:480px}
+#pv{margin:6px auto}
+#pv img,#pv .av{width:56px;height:56px;font-size:24px}
+img,.av{width:36px;height:36px;flex:none}
+.row.center{justify-content:center;border-bottom:0}
+.hero{padding:22px 20px}
+.hero p{margin:4px 0 10px;color:var(--muted)}
+.modechoices{grid-template-columns:repeat(3,1fr)}
+.modechoices button{min-height:92px}
+.gcard.pick{cursor:pointer}
+.gcard.pick input{width:auto;margin:0 4px;accent-color:var(--main)}
+.sologames{grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}
+input[type=file]{padding:8px 12px}
+@media(max-width:640px){.modechoices{grid-template-columns:1fr}.modechoices button{min-height:64px}.sologames{grid-template-columns:1fr 1fr}section{padding:16px 14px}.hero h1{font-size:32px}header{padding:8px 12px}}
+@media(max-width:400px){.sologames{grid-template-columns:1fr}}
+
+.logo bdi,.hero h1.brand bdi{display:inline-flex;align-items:baseline;gap:8px}
+.brand-latin{font-family:Manrope,"DM Sans",sans-serif;font-weight:800;letter-spacing:1px}
+.brand-arabic{font-family:"Aref Ruqaa",serif;font-weight:700}
+.hero h1.brand{font-size:40px;line-height:1.3}
+.historybox h4{margin:10px 0 2px}
+.historybox .row:last-of-type{border-bottom:0}
+@media(max-width:640px){.logo{font-size:26px}.hero h1.brand{font-size:32px}}

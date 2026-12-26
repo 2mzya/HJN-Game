@@ -159,7 +159,7 @@ function renderHeader() {
   const label = r.status === 'lobby' ? 'غرفة الانتظار' : r.status === 'finished' ? 'انتهت الجلسة'
     : { intro: 'استعداد', round: rd?.final ? `التحدي النهائي · ${dl(rd.diff)}` : `الجولة ${rd?.n}`, review: 'المراجعة', reveal: 'النتيجة', vote: 'التصويت على الصعوبة', voteResult: 'نتيجة التصويت', risk: 'المخاطرة', gameResult: 'نتيجة اللعبة' }[s.phase];
   const tot = s ? +(gameSettings(r, g || {}).rounds) || r.settings.roundsPerGame : 0;
-  $('#hd').innerHTML = `<div><b>${esc(r.name)}</b> <span class="code">${code}</span>${r.tournamentId ? ` <a class="chip" href="tournament.html?t=${esc(r.tournamentId)}">🏟️ العودة للبطولة</a>` : ''}</div>
+  $('#hd').innerHTML = `<div><b>${esc(r.name)}</b> ${r.solo ? '<span class="code">🎮 فردي</span>' : `<span class="code">${code}</span>`}${r.tournamentId ? ` <a class="chip" href="tournament.html?t=${esc(r.tournamentId)}">🏟️ العودة للبطولة</a>` : ''}</div>
   <div>${g ? `${g.icon} ${esc(g.title)} (${s.gameIdx + 1}/${gamesOf(r).length}) · ` : ''}${esc(label)}${rd && !rd.final && s?.phase !== 'intro' && s?.phase !== 'gameResult' && tot ? ` / ${tot}` : ''}</div>
   ${s && ['round', 'review', 'vote', 'voteResult', 'risk', 'reveal', 'intro', 'gameResult'].includes(s.phase) && r.status === 'playing' ? `<div class="timer"><b id="time"></b><progress id="bar" value="0" max="1"></progress></div>` : ''}`;
 }
@@ -170,7 +170,7 @@ function playersHtml() {
 }
 function startReason() {
   const r = room, list = sortedPlayers(r); if (!gamesOf(r).length) return 'اختر لعبة واحدة على الأقل';
-  if (list.length < r.settings.minPlayers) return `يلزم ${r.settings.minPlayers} لاعبين على الأقل (المتصلون الآن ${list.length})`;
+  if (list.length < (r.solo ? 1 : r.settings.minPlayers)) return `يلزم ${r.settings.minPlayers} لاعبين على الأقل (المتصلون الآن ${list.length})`;
   if (r.settings.requireReady && list.some(([u, p]) => u !== r.hostId && p.online && !p.ready)) return 'بانتظار جاهزية جميع اللاعبين';
   return '';
 }
@@ -186,9 +186,10 @@ function bindLobbyPlayers() { bind($('#stage'), '[data-kick]', e => db.update({ 
 function lobbyView(st) {
   const r = room, host = isHost(), s = r.settings, sel = gamesOf(r);
   const link = new URL('index.html?room=' + code, location.href).href;
-  st.innerHTML = `<section><h2>${esc(r.name)}</h2><span class="big">${code}</span><button id="cc">نسخ الكود</button><button id="cl">نسخ رابط الانضمام</button>
-    <p class="hint">${r.isPublic ? 'غرفة عامة' : 'غرفة خاصة'} · الحد الأقصى ${+r.maxPlayers} لاعباً</p></section>
-    <section><h3>اللاعبون</h3><div id="plist"></div><div id="startbox"></div></section>
+  st.innerHTML = (r.solo ? `<section class="center"><h2>🎮 ${esc(r.name)}</h2><p class="hint">تلعب وحدك بنفس نظام الغرفة. عدّل الإعدادات إن أردت، ثم ابدأ.</p></section>`
+    : `<section><h2>${esc(r.name)}</h2><span class="big">${code}</span><button id="cc">نسخ الكود</button><button id="cl">نسخ رابط الانضمام</button>
+    <p class="hint">${r.isPublic ? 'غرفة عامة' : 'غرفة خاصة'} · الحد الأقصى ${+r.maxPlayers} لاعباً</p></section>`)
+    + `<section><h3>اللاعبون</h3><div id="plist"></div><div id="startbox"></div></section>
     ${host ? hostForm() : `<section><h3>الألعاب المختارة</h3><ol>${sel.map(id => `<li>${GAMES[id]?.icon} ${esc(GAMES[id]?.title)}</li>`).join('') || '<li>لم يحدد المضيف ألعاباً بعد</li>'}</ol>
       <p class="hint">${s.roundsPerGame} جولات لكل لعبة · ${s.finalRound ? 'جولة نهائية' + (s.voting ? ' مع تصويت' : '') + (s.risk ? ' ومخاطرة' : '') : 'بلا جولة نهائية'} · نقاط البداية ${s.startPoints}</p></section>`}`;
   bind(st, '#cc', () => copy(code)); bind(st, '#cl', () => copy(link));
@@ -199,8 +200,8 @@ function hostForm() {
   const gameCard = g => { const gs = { ...g.defaults, ...(s.gameSettings?.[g.id] || {}) };
     return `<div class="gcard"><label class="chip"><input type="checkbox" data-g="${g.id}" ${sel.includes(g.id) ? 'checked' : ''}> ${g.icon} <b>${esc(g.title)}</b></label><small>${esc(g.desc)}</small>
     <details data-gd="${g.id}" ${openGs[g.id] ? 'open' : ''}><summary>إعدادات اللعبة</summary>${g.schema.map(f => field([f.k, f.label, f.type, f.min ?? f.options, f.max], gs[f.k], `gs.${g.id}.`)).join('')}</details></div>`; };
-  return `<section><h3>إعدادات الغرفة</h3><label>اسم الغرفة<input id="rn" maxlength="30" value="${esc(r.name)}"></label>
-    ${field(['maxPlayers', 'الحد الأقصى للاعبين', 'number', 2, 50], r.maxPlayers, 'room.')}${field(['isPublic', 'غرفة عامة تظهر في القائمة', 'bool'], r.isPublic, 'room.')}</section>
+  return `<section><h3>${r.solo ? 'إعدادات الفردي' : 'إعدادات الغرفة'}</h3><label>${r.solo ? 'الاسم' : 'اسم الغرفة'}<input id="rn" maxlength="30" value="${esc(r.name)}"></label>
+    ${r.solo ? '' : field(['maxPlayers', 'الحد الأقصى للاعبين', 'number', 2, 50], r.maxPlayers, 'room.') + field(['isPublic', 'غرفة عامة تظهر في القائمة', 'bool'], r.isPublic, 'room.')}</section>
     <section><h3>الألعاب</h3><div class="gpick">${ORDER.map(id => gameCard(GAMES[id])).join('')}</div>
     <h4>ترتيب التشغيل</h4><ol id="gorder"></ol></section>
     ${GLOBAL.map(([t, fs]) => `<section><details><summary><b>${t}</b></summary>${fs.map(f => field(f, getp(s, f[0]))).join('')}</details></section>`).join('')}
@@ -220,7 +221,7 @@ function bindHostForm(st) {
     for (const id of ORDER) gameSettings[id] = readFields(st, GAMES[id].schema.map(f => [f.k, f.label, f.type, f.min, f.max]), `gs.${id}.`);
     const rf = readFields(st, [['maxPlayers', '', 'number', 2, 50], ['isPublic', '', 'bool']], 'room.');
     const settings = mergeSettings({ ...room.settings, ...g, riskPct: { ...room.settings.riskPct, ...g.riskPct }, mults: { ...room.settings.mults, ...g.mults }, notify: { ...room.settings.notify, ...g.notify }, gameSettings });
-    await db.update({ [path('settings')]: settings, [path('games')]: order, [path('name')]: $('#rn').value.trim() || room.name, [path('maxPlayers')]: rf.maxPlayers ?? room.maxPlayers, [path('isPublic')]: !!rf.isPublic });
+    await db.update({ [path('settings')]: settings, [path('games')]: order, [path('name')]: $('#rn').value.trim() || room.name, [path('maxPlayers')]: room.solo ? 1 : rf.maxPlayers ?? room.maxPlayers, [path('isPublic')]: room.solo ? false : !!rf.isPublic });
     toast('حُفظت الإعدادات');
   });
 }

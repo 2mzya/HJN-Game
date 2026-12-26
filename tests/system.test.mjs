@@ -26,8 +26,8 @@ assert.equal(rankPlayers({ a: { name: "أ", score: -5, joinedAt: 1 }, b: { name:
 for (const f of ["index.html", "room.html", "tournament.html", "lobby.html", "game.html", "results.html", "style.css", "tournament.css", "js/home.js", "js/room.js", "js/tournament.js", "js/engine.js", "firebase-rules.json"])
   assert.ok(existsSync(new URL("../" + f, import.meta.url)), f + " exists");
 const index = readFileSync(new URL("../index.html", import.meta.url), "utf8");
-assert.ok(index.includes(">هجن</a>"), "arabic logo");
-assert.ok(!index.includes("HJN"), "no HJN logo");
+assert.ok(index.includes("<title>HJN - هجن</title>"), "name HJN - هجن");
+assert.ok(index.includes('brand-latin">HJN</span> - <span class="brand-arabic">هجن</span>'), "logo HJN - هجن");
 assert.ok(index.includes("BY MOHAMAD Z"), "footer");
 const rules = JSON.parse(readFileSync(new URL("../firebase-rules.json", import.meta.url), "utf8"));
 assert.ok(rules.rules.rooms && rules.rules.secrets && rules.rules.tournaments && rules.rules.profiles, "rules sections");
@@ -102,3 +102,40 @@ const stage = L.initialStage(t, ["a", "b", "c"], () => 0.5);
 assert.ok(stage.matches.some(m => m.bye), "bye exists");
 assert.equal(L.MODES.mixed.includes("مختلط"), true);
 console.log("system ok");
+const soloSettings = mergeSettings({ roundsPerGame: 1, roundTime: 10, revealTime: 1, voteTime: 5, riskTime: 5, startPoints: 0, minPlayers: 1, requireReady: false });
+await db.set("rooms/SOLO1", { hostId: "host", name: "فردي", solo: true, isPublic: false, maxPlayers: 1, status: "lobby", settings: soloSettings, games: ["tf"],
+  players: { host: { name: "مضيف", online: true, joinedAt: 1, score: 0, ready: true, seen: {} } } });
+const soloEngine = new Engine({ db, code: "SOLO1", getRoom: () => hub.get("rooms/SOLO1"), games: GAMES });
+await soloEngine.start();
+now += 5000; await soloEngine.tick();
+let solo = hub.get("rooms/SOLO1");
+assert.equal(solo.session.phase, "round", "solo round starts with one player");
+const skey = hub.get("secrets/SOLO1/key/" + solo.round.rk);
+await db.update({ ["secrets/SOLO1/answers/" + solo.round.rk + "/host"]: { v: skey?.a ?? skey?.answer ?? skey, t: now },
+  ["rooms/SOLO1/answered/" + solo.round.rk + "/host"]: true });
+await soloEngine.tick();
+solo = hub.get("rooms/SOLO1");
+assert.equal(solo.session.phase, "reveal");
+assert.ok(solo.players.host.score > 0, "solo score counted");
+now += 2000; await soloEngine.tick();
+solo = hub.get("rooms/SOLO1");
+assert.equal(solo.session.phase, "vote", "solo votes on final difficulty");
+await db.set("rooms/SOLO1/votes/0/host", "easy");
+await soloEngine.tick();
+now += 5000; await soloEngine.tick();
+solo = hub.get("rooms/SOLO1");
+assert.equal(solo.session.phase, "risk", "solo risk by percent");
+await db.update({ "secrets/SOLO1/risk/0/host": 0, "rooms/SOLO1/riskDone/0/host": true });
+await soloEngine.tick();
+solo = hub.get("rooms/SOLO1");
+assert.equal(solo.round.final, true);
+const sfkey = hub.get("secrets/SOLO1/key/" + solo.round.rk);
+await db.update({ ["secrets/SOLO1/answers/" + solo.round.rk + "/host"]: { v: sfkey?.a ?? sfkey?.answer ?? sfkey, t: now },
+  ["rooms/SOLO1/answered/" + solo.round.rk + "/host"]: true });
+await soloEngine.tick();
+now += 2000; await soloEngine.tick();
+now += 10000; await soloEngine.tick();
+solo = hub.get("rooms/SOLO1");
+assert.equal(solo.status, "finished", "solo session finishes");
+console.log("solo ok");
+

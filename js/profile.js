@@ -4,12 +4,12 @@ export const setProfile = p => { profile = p; save('hjn_profile', p); };
 async function shrink(file) {
   const img = await createImageBitmap(file).catch(() => null);
   if (!img) { toast('صيغة الصورة غير مدعومة'); return profile?.photo || null; }
-  const c = document.createElement('canvas'), s = Math.min(img.width, img.height); c.width = c.height = 200;
-  c.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, 200, 200);
+  const c = document.createElement('canvas'), s = Math.min(img.width, img.height); c.width = c.height = 160;
+  c.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, 160, 160);
   return c.toDataURL('image/jpeg', .6);
 }
 export function editProfile(app, uid, done) {
-  app.innerHTML = `<section class="center"><h2>ملفي الشخصي أولاً</h2><div id="pv">${avatar(profile || { name: '؟' })}</div><label>الاسم<input id="name" maxlength="20" value="${esc(profile?.name)}" placeholder="اكتب اسمك"></label>
+  app.innerHTML = `<section class="center narrow profilebox"><h2>ملفي الشخصي</h2><div id="pv">${avatar(profile || { name: '؟' })}</div><label>الاسم<input id="name" maxlength="20" value="${esc(profile?.name)}" placeholder="اكتب اسمك"></label>
   <label>صورة (اختيارية)<input id="photo" type="file" accept="image/*"></label>
   <label><input id="nophoto" type="checkbox" style="width:auto"> بدون صورة</label><br><button id="ok">حفظ والمتابعة</button></section>`;
   $('#name').oninput = e => { $('#pv').innerHTML = avatar({ name: e.target.value || '؟', photo: profile?.photo }); };
